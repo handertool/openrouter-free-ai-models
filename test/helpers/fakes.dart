@@ -84,7 +84,7 @@ class FakeOpenRouterClient extends OpenRouterClient {
   final List<bool> requestedLiveData = [];
 
   @override
-  Future<List<AiModel>> listFreeModels() async {
+  Future<List<AiModel>> listFreeModels({String? apiKey}) async {
     if (modelsError != null) throw modelsError!;
     return models;
   }

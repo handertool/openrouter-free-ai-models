@@ -1,33 +1,47 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../data/gemini/gemini_client.dart';
+import '../../data/models/ai_provider.dart';
 import '../../data/openrouter/openrouter_client.dart';
 import '../../data/openrouter/openrouter_exception.dart';
 import '../../data/storage/api_key_storage.dart';
+import '../../data/storage/chat_repository.dart';
 
 enum ApiKeyStatus { checking, missing, validating, ready }
 
 class ApiKeyState extends Equatable {
-  const ApiKeyState({required this.status, this.apiKey, this.error});
+  const ApiKeyState({
+    required this.status,
+    this.provider = AiProvider.openRouter,
+    this.apiKey,
+    this.error,
+  });
 
   final ApiKeyStatus status;
+  final AiProvider provider;
   final String? apiKey;
   final String? error;
 
   /// Display-safe form of the key, e.g. `sk-or-v1-••••••••a1b2`.
-  String? get maskedKey => apiKey == null ? null : maskApiKey(apiKey!);
+  String? get maskedKey =>
+      apiKey == null ? null : maskApiKey(apiKey!, provider: provider);
 
   @override
-  List<Object?> get props => [status, apiKey, error];
+  List<Object?> get props => [status, provider, apiKey, error];
 
   // Never let the raw key reach logs (Equatable's toString would include it).
   @override
   String toString() =>
-      'ApiKeyState(status: $status, apiKey: $maskedKey, error: $error)';
+      'ApiKeyState(status: $status, provider: $provider, '
+      'apiKey: $maskedKey, error: $error)';
 }
 
-String maskApiKey(String key) {
-  const prefix = 'sk-or-v1-';
+String maskApiKey(String key, {AiProvider provider = AiProvider.openRouter}) {
+  final prefix = switch (provider) {
+    AiProvider.openRouter => 'sk-or-v1-',
+    AiProvider.gemini => 'AIza',
+  };
   final head = key.startsWith(prefix) ? prefix : '';
   final tail = key.length > head.length + 8
       ? key.substring(key.length - 4)
@@ -36,40 +50,98 @@ String maskApiKey(String key) {
 }
 
 class ApiKeyCubit extends Cubit<ApiKeyState> {
-  ApiKeyCubit({required this._storage, required this._client})
-    : super(const ApiKeyState(status: ApiKeyStatus.checking));
+  ApiKeyCubit({
+    required this._storage,
+    required this._client,
+    this.geminiClient,
+    this.settings,
+  }) : super(const ApiKeyState(status: ApiKeyStatus.checking));
 
   final ApiKeyStorage _storage;
   final OpenRouterClient _client;
+  final GeminiClient? geminiClient;
+  final ChatRepository? settings;
+  static const _providerSetting = 'ai_provider';
 
   Future<void> load() async {
-    final key = await _storage.read();
+    final savedProvider = await settings?.getSetting(_providerSetting);
+    final provider = AiProvider.values.firstWhere(
+      (value) => value.name == savedProvider,
+      orElse: () => AiProvider.openRouter,
+    );
+    final key = await _storage.read(provider: provider);
     emit(
       key == null || key.isEmpty
-          ? const ApiKeyState(status: ApiKeyStatus.missing)
-          : ApiKeyState(status: ApiKeyStatus.ready, apiKey: key),
+          ? ApiKeyState(status: ApiKeyStatus.missing, provider: provider)
+          : ApiKeyState(
+              status: ApiKeyStatus.ready,
+              provider: provider,
+              apiKey: key,
+            ),
     );
+  }
+
+  Future<void> selectProvider(AiProvider provider) async {
+    if (provider == state.provider) return;
+    await settings?.setSetting(_providerSetting, provider.name);
+    emit(ApiKeyState(status: ApiKeyStatus.checking, provider: provider));
+    final key = await _storage.read(provider: provider);
+    emit(
+      key == null || key.isEmpty
+          ? ApiKeyState(status: ApiKeyStatus.missing, provider: provider)
+          : ApiKeyState(
+              status: ApiKeyStatus.ready,
+              provider: provider,
+              apiKey: key,
+            ),
+    );
+  }
+
+  Future<void> _validate(String key) async {
+    if (state.provider == AiProvider.gemini) {
+      final client = geminiClient;
+      if (client == null) {
+        throw StateError('Gemini API key validation is not configured.');
+      }
+      await client.validateApiKey(key);
+      return;
+    }
+    await _client.getKeyInfo(key);
   }
 
   /// Verifies the key against `GET /key` before persisting it.
   Future<void> save(String rawKey) async {
     final key = rawKey.trim();
+    final provider = state.provider;
     if (key.isEmpty) {
       emit(
-        const ApiKeyState(
+        ApiKeyState(
           status: ApiKeyStatus.missing,
-          error: 'Enter your OpenRouter API key.',
+          provider: provider,
+          error: 'Enter your ${provider.label} API key.',
         ),
       );
       return;
     }
-    emit(const ApiKeyState(status: ApiKeyStatus.validating));
+    emit(ApiKeyState(status: ApiKeyStatus.validating, provider: provider));
     try {
-      await _client.getKeyInfo(key);
-      await _storage.write(key);
-      emit(ApiKeyState(status: ApiKeyStatus.ready, apiKey: key));
+      await _validate(key);
+      await _storage.write(key, provider: provider);
+      emit(
+        ApiKeyState(
+          status: ApiKeyStatus.ready,
+          provider: provider,
+          apiKey: key,
+        ),
+      );
     } on OpenRouterException catch (e) {
-      emit(ApiKeyState(status: ApiKeyStatus.missing, error: e.friendlyMessage));
+      emit(
+        ApiKeyState(
+          status: ApiKeyStatus.missing,
+          provider: provider,
+          error: e.friendlyMessage,
+        ),
+      );
     }
   }
 
@@ -78,20 +150,26 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
   /// success.
   Future<String?> replace(String rawKey) async {
     final key = rawKey.trim();
-    if (key.isEmpty) return 'Enter the new API key.';
+    if (key.isEmpty) return 'Enter the new ${state.provider.label} API key.';
     if (key == state.apiKey) return 'This key is already in use.';
     try {
-      await _client.getKeyInfo(key);
+      await _validate(key);
     } on OpenRouterException catch (e) {
       return e.friendlyMessage;
     }
-    await _storage.write(key);
-    emit(ApiKeyState(status: ApiKeyStatus.ready, apiKey: key));
+    await _storage.write(key, provider: state.provider);
+    emit(
+      ApiKeyState(
+        status: ApiKeyStatus.ready,
+        provider: state.provider,
+        apiKey: key,
+      ),
+    );
     return null;
   }
 
   Future<void> remove() async {
-    await _storage.delete();
-    emit(const ApiKeyState(status: ApiKeyStatus.missing));
+    await _storage.delete(provider: state.provider);
+    emit(ApiKeyState(status: ApiKeyStatus.missing, provider: state.provider));
   }
 }

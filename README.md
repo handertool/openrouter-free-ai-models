@@ -1,8 +1,8 @@
 # OpenRouter Free AI Models Chat
 
-A Flutter chat app (Android + Chrome/web) that talks to **every free model on
-[OpenRouter](https://openrouter.ai)** using the user's own API key. Bloc for
-state management, Gotham-style dark theme.
+A Flutter chat app (Android + Chrome/web) that talks to free models from
+[OpenRouter](https://openrouter.ai) or Google's Gemini Developer API using the
+user's own API key. Bloc for state management, Gotham-style dark theme.
 
 ---
 
@@ -22,6 +22,7 @@ state management, Gotham-style dark theme.
 | R9 | Render model output properly (tables, bold, code — no raw `**`) | Done (Markdown) |
 | R10 | Chat history kept when switching chats | Done (bug fixed, see §6) |
 | R11 | Live data — **free only** (no paid web search), **off by default** | Done (date/time + read web pages) |
+| R12 | Switch between OpenRouter and Gemini providers | Done (shared chat and model-picker UI) |
 
 ### Tooling requirements
 - Flutter **3.47.x** (stable), Dart **3.13.x**. Managed with asdf; this project
@@ -36,6 +37,37 @@ state management, Gotham-style dark theme.
 - `X-RateLimit-*` headers appear **only on 429 errors**, never on success.
 - Web **search** costs money even with free models → not used.
   `openrouter:datetime` and `openrouter:web_fetch` (engine `openrouter`) are **free**.
+
+### Gemini free tier
+- The app offers **Gemini 3.8 Flash**, **Gemini 3.6 Flash**,
+  **Gemini 3.5 Flash-Lite**, and **Gemini 3.1 Flash-Lite**, whose current
+  standard-tier input and output prices are listed as free by Google's
+  [pricing page](https://ai.google.dev/gemini-api/docs/pricing).
+- **Gemma 4 31B** (`gemma-4-31b-it`) is also offered. Google's
+  [Gemma on Gemini API guide](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api)
+  documents the model as supported by the Gemini API; AI Studio shows a
+  Free-tier rate-limit allocation for it in the configured project. The pricing
+  page has no separate Gemma price row, so verify the project's current tier
+  before relying on zero-cost access. Gemma requests use minimal thinking for
+  lower latency, and API parts marked as thoughts are not shown in chat.
+- The app fetches Gemini's model catalog using the user's key and filters it
+  through a verified-free model allowlist. The Models API does not expose
+  pricing/free-tier eligibility, so newly free models must be verified before
+  being added to that allowlist.
+- **Model-list maintenance:** Recheck Google's [Gemini API pricing page](https://ai.google.dev/gemini-api/docs/pricing)
+  when models or pricing change. Update the verified-free IDs in
+  `lib/data/gemini/gemini_client.dart` and the catalog tests together. Only
+  include models with free-tier input/output pricing that support this app's
+  text-chat flow.
+- Google limits are project- and model-specific RPM, TPM, and RPD; the current
+  values are shown in [AI Studio](https://aistudio.google.com/rate-limit) and
+  can change. They are not represented as a fixed quota in the app.
+- Google says content sent through the free tier may be used to improve its
+  products. See the [Gemini API terms](https://ai.google.dev/gemini-api/terms).
+- OpenRouter and Gemini API keys are stored separately in encrypted device
+  storage. Gemini requests use Google's `x-goog-api-key` header.
+- Each provider has its own conversation list, message history, and model
+  preferences. Existing OpenRouter conversations remain in the OpenRouter tab.
 
 ---
 
@@ -100,11 +132,12 @@ UI (widgets)  ──reads/dispatches──▶  Logic (Blocs/Cubits)  ──calls
 
 Provider tree (`lib/app.dart`):
 ```
-MultiRepositoryProvider(OpenRouterClient, ChatRepository)
+MultiRepositoryProvider(OpenRouterClient, GeminiClient, ChatRepository)
 └─ ApiKeyCubit                      (above MaterialApp)
    └─ MaterialApp (dark theme)
       └─ _Root: key missing → ApiKeyScreen ; key ready → _HomeScope
-         └─ _HomeScope: ModelsCubit, UsageCubit, ConversationsCubit, ChatBloc
+         └─ provider-scoped ChatRepository
+            └─ _HomeScope: ModelsCubit, UsageCubit, ConversationsCubit, ChatBloc
             └─ _UsageLifecycle (pause/resume polling) → ChatScreen
 ```
 Blocs read the API key through a getter (`() => apiKeyCubit.state.apiKey`), so

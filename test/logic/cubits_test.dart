@@ -19,8 +19,12 @@ void main() {
     late FakeOpenRouterClient client;
     var now = DateTime(2026, 10, 26, 12);
 
-    ModelsCubit build() =>
-        ModelsCubit(client: client, repository: repo, clock: () => now);
+    ModelsCubit build({int modelCacheVersion = 1}) => ModelsCubit(
+      client: client,
+      repository: repo,
+      modelCacheVersion: modelCacheVersion,
+      clock: () => now,
+    );
 
     setUp(() {
       repo = InMemoryChatRepository();
@@ -77,6 +81,16 @@ void main() {
       expect(cached.state.models, [testModels[2]]);
     });
 
+    test('ignores a previous model cache after its version changes', () async {
+      await build().load();
+      client.models = [testModels[1]];
+
+      final refreshed = build(modelCacheVersion: 2);
+      await refreshed.load();
+
+      expect(refreshed.state.models, [testModels[1]]);
+    });
+
     test('falls back to cached models when offline', () async {
       await build().load();
       client.modelsError = const OpenRouterException.network('offline');
@@ -94,6 +108,19 @@ void main() {
       final cubit = build();
       await cubit.load();
       expect(cubit.state.status, ModelsStatus.failure);
+    });
+
+    test('does not cache an empty model catalog', () async {
+      client.models = [];
+      final empty = build();
+      await empty.load();
+      expect(empty.state.status, ModelsStatus.failure);
+
+      client.models = [testModels.first];
+      final retried = build();
+      await retried.load();
+      expect(retried.state.status, ModelsStatus.loaded);
+      expect(retried.state.models, [testModels.first]);
     });
 
     test('live data is off by default, persists, and needs tools', () async {

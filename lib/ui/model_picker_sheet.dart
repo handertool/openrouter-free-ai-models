@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../data/models/ai_model.dart';
+import '../data/models/ai_provider.dart';
+import '../logic/api_key/api_key_cubit.dart';
 import '../logic/models/models_cubit.dart';
 import 'widgets/model_avatar.dart';
 
@@ -63,6 +65,9 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final provider = context.select(
+      (ApiKeyCubit cubit) => cubit.state.provider,
+    );
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.8,
@@ -99,8 +104,11 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                                 style: theme.textTheme.titleLarge,
                               ),
                               Text(
-                                '${state.models.length} free models · '
-                                'live from OpenRouter',
+                                provider == AiProvider.gemini
+                                    ? '${state.models.length} Gemini free-tier '
+                                          'models'
+                                    : '${state.models.length} free models · '
+                                          'live from OpenRouter',
                                 style: theme.textTheme.bodySmall,
                               ),
                             ],
@@ -116,7 +124,7 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                           )
                         else
                           IconButton.filledTonal(
-                            tooltip: 'Refresh list',
+                            tooltip: 'Refresh model list',
                             icon: const Icon(Icons.refresh),
                             onPressed: () => context.read<ModelsCubit>().load(
                               forceRefresh: true,

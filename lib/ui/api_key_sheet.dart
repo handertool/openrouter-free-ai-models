@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../logic/api_key/api_key_cubit.dart';
 import '../logic/usage/usage_cubit.dart';
+import '../data/models/ai_provider.dart';
 import 'theme.dart';
 import 'widgets/toast.dart';
 
@@ -55,7 +56,9 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
       return;
     }
     _controller.clear();
-    context.read<UsageCubit>().refresh();
+    if (context.read<ApiKeyCubit>().state.provider == AiProvider.openRouter) {
+      context.read<UsageCubit>().refresh();
+    }
     final navigator = Navigator.of(context);
     navigator.pop();
     showToast(navigator.context, 'API key verified and updated');
@@ -93,6 +96,9 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final masked = context.select((ApiKeyCubit cubit) => cubit.state.maskedKey);
+    final provider = context.select(
+      (ApiKeyCubit cubit) => cubit.state.provider,
+    );
     final label = context.select((UsageCubit cubit) => cubit.state.info?.label);
 
     return SingleChildScrollView(
@@ -106,7 +112,7 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('API key', style: theme.textTheme.titleLarge),
+          Text('${provider.label} API key', style: theme.textTheme.titleLarge),
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(16),
@@ -177,7 +183,9 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
                         enableSuggestions: false,
                         decoration: InputDecoration(
                           labelText: 'New API key',
-                          hintText: 'sk-or-v1-…',
+                          hintText: provider == AiProvider.gemini
+                              ? 'AIza…'
+                              : 'sk-or-v1-…',
                           prefixIcon: const Icon(Icons.key_rounded),
                           errorText: _error,
                           errorMaxLines: 3,

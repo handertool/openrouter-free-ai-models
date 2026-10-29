@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../data/models/ai_provider.dart';
 import '../logic/api_key/api_key_cubit.dart';
+import 'provider_toggle.dart';
 import 'theme.dart';
 import 'widgets/bat_signal.dart';
 
@@ -53,6 +56,8 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                     ),
                   ),
                   const SizedBox(height: Insets.lg),
+                  const Center(child: ProviderToggle()),
+                  const SizedBox(height: Insets.lg),
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: scheme.surfaceContainerLow,
@@ -83,21 +88,44 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
     ColorScheme scheme,
   ) {
     final validating = state.status == ApiKeyStatus.validating;
+    final isGemini = state.provider == AiProvider.gemini;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Connect OpenRouter', style: theme.textTheme.titleLarge),
+        Text(
+          'Connect ${state.provider.label}',
+          style: theme.textTheme.titleLarge,
+        ),
         const SizedBox(height: 6),
         Text(
-          'Chat with every free AI model on OpenRouter using your own key.',
+          isGemini
+              ? 'Use Gemini models with a free API key from Google AI Studio.'
+              : 'Chat with free AI models on OpenRouter using your own key.',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: 20),
-        const _Step(1, 'Sign in at openrouter.ai'),
-        const _Step(2, 'Open Settings → Keys and create a key'),
-        const _Step(3, 'Paste it below'),
+        if (isGemini) ...[
+          const _Step(1, 'Create a key in Google AI Studio'),
+          const _Step(2, 'Copy your Gemini API key'),
+          const _Step(3, 'Paste it below'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => launchUrl(
+                Uri.parse('https://aistudio.google.com/apikey'),
+                mode: LaunchMode.externalApplication,
+              ),
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Open Google AI Studio'),
+            ),
+          ),
+        ] else ...[
+          const _Step(1, 'Sign in at openrouter.ai'),
+          const _Step(2, 'Open Settings → Keys and create a key'),
+          const _Step(3, 'Paste it below'),
+        ],
         const SizedBox(height: 16),
         TextField(
           key: const Key('apiKeyField'),
@@ -108,7 +136,7 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
           enableSuggestions: false,
           decoration: InputDecoration(
             labelText: 'API key',
-            hintText: 'sk-or-v1-…',
+            hintText: isGemini ? 'AIza…' : 'sk-or-v1-…',
             prefixIcon: const Icon(Icons.key_rounded),
             errorText: state.error,
             errorMaxLines: 3,
@@ -120,6 +148,27 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
           ),
           onSubmitted: (_) => _submit(),
         ),
+        if (isGemini) ...[
+          const SizedBox(height: 14),
+          Text(
+            'Free-tier model access and request limits vary by Google project. '
+            'Check your current limits in AI Studio. Google may use free-tier '
+            'content to improve its products.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => launchUrl(
+                Uri.parse('https://aistudio.google.com/rate-limit'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: const Text('View Gemini limits'),
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         SizedBox(
           height: 52,
@@ -156,9 +205,12 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Stored only on this device in encrypted storage. Free models '
-                'have per-minute and daily request limits; your real limits '
-                'appear once connected. Free providers may log prompts.',
+                isGemini
+                    ? 'Stored only on this device in encrypted storage. '
+                          'Google’s free tier has project-specific limits.'
+                    : 'Stored only on this device in encrypted storage. Free models '
+                          'have per-minute and daily request limits; your real limits '
+                          'appear once connected. Free providers may log prompts.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),

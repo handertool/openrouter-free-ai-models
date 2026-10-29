@@ -107,6 +107,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     required this._client,
     required this._repository,
     required this._apiKey,
+    this.idPrefix = '',
     this.maxFallbacks = 3,
     DateTime Function()? clock,
     String Function()? idGenerator,
@@ -122,10 +123,13 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     on<_StreamCompleted>(_onCompleted);
   }
 
+  static const _activeConversationKey = 'active_conversation_id';
+
   /// Maximum number of alternative models tried automatically per reply.
   final int maxFallbacks;
+  final String idPrefix;
 
-  final OpenRouterClient _client;
+  final ChatClient _client;
   final ChatRepository _repository;
 
   /// Returns the current API key; read per request so key changes apply.
@@ -141,6 +145,15 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
   bool _receivedContent = false;
   bool _sending = false;
 
+  String _createId() => '$idPrefix${_newId()}';
+
+  Future<void> restoreLastConversation() async {
+    final id = await _repository.getSetting(_activeConversationKey);
+    if (id != null && id.isNotEmpty && !isClosed) {
+      add(ChatConversationOpened(id));
+    }
+  }
+
   Future<void> _onOpened(
     ChatConversationOpened event,
     Emitter<ChatState> emit,
@@ -148,14 +161,17 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     await _cancelStream();
     if (state.isGenerating) await _finalizeLast(emit, MessageStatus.stopped);
     if (event.id == null) {
+      await _repository.setSetting(_activeConversationKey, '');
       emit(const ChatState());
       return;
     }
     final conversation = await _repository.conversation(event.id!);
     if (conversation == null) {
+      await _repository.setSetting(_activeConversationKey, '');
       emit(const ChatState());
       return;
     }
+    await _repository.setSetting(_activeConversationKey, conversation.id);
     emit(
       ChatState(
         conversation: conversation,
@@ -184,15 +200,16 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     final conversation =
         state.conversation?.copyWith(updatedAt: now) ??
         Conversation(
-          id: _newId(),
+          id: _createId(),
           title: _titleFrom(text),
           createdAt: now,
           updatedAt: now,
         );
     await _repository.saveConversation(conversation);
+    await _repository.setSetting(_activeConversationKey, conversation.id);
 
     final userMessage = ChatMessage(
-      id: _newId(),
+      id: _createId(),
       conversationId: conversation.id,
       role: ChatRole.user,
       content: text,
@@ -242,7 +259,7 @@ class ChatBloc extends Bloc<ChatEvent, ChatState> {
     _liveData = liveData;
     final conversation = state.conversation!;
     final reply = ChatMessage(
-      id: _newId(),
+      id: _createId(),
       conversationId: conversation.id,
       role: ChatRole.assistant,
       content: '',

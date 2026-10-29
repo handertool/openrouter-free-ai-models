@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../logic/api_key/api_key_cubit.dart';
 import '../data/openrouter/openrouter_exception.dart';
+import '../data/models/ai_provider.dart';
 import '../logic/chat/chat_bloc.dart';
 import '../logic/conversations/conversations_cubit.dart';
 import '../logic/models/models_cubit.dart';
@@ -14,6 +16,7 @@ import 'api_key_sheet.dart';
 import 'conversations_panel.dart';
 import 'message_bubble.dart';
 import 'model_picker_sheet.dart';
+import 'provider_toggle.dart';
 import 'theme.dart';
 import 'widgets/composer.dart';
 import 'widgets/model_avatar.dart';
@@ -91,7 +94,10 @@ class _ChatScreenState extends State<ChatScreen> {
       listener: (context, state) {
         context.read<ConversationsCubit>().load();
         if (state.isGenerating) return;
-        context.read<UsageCubit>().refresh();
+        final provider = context.read<ApiKeyCubit>().state.provider;
+        if (provider == AiProvider.openRouter) {
+          context.read<UsageCubit>().refresh();
+        }
         final last = state.messages.isEmpty ? null : state.messages.last;
         if (last?.errorText == OpenRouterException.unauthorizedMessage) {
           showToast(
@@ -131,7 +137,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   40 + 24 * MediaQuery.textScalerOf(context).scale(1),
                 ),
                 actions: [
-                  QuotaRing(compact: constraints.maxWidth < 420),
+                  if (context.select(
+                    (ApiKeyCubit cubit) =>
+                        cubit.state.provider == AiProvider.openRouter,
+                  ))
+                    QuotaRing(compact: constraints.maxWidth < 420),
                   IconButton(
                     tooltip: 'New chat',
                     icon: const Icon(Icons.edit_square),
@@ -140,8 +150,17 @@ class _ChatScreenState extends State<ChatScreen> {
                   const SizedBox(width: Insets.xs),
                 ],
                 bottom: const PreferredSize(
-                  preferredSize: Size.fromHeight(1),
-                  child: Divider(),
+                  preferredSize: Size.fromHeight(56),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.symmetric(vertical: Insets.xs),
+                        child: _MobileProviderToggle(),
+                      ),
+                      Divider(height: 1),
+                    ],
+                  ),
                 ),
               ),
               body: SafeArea(top: false, child: conversation),
@@ -171,11 +190,18 @@ class _ChatScreenState extends State<ChatScreen> {
                               vertical: Insets.sm,
                             ),
                             child: Row(
-                              children: const [
-                                Flexible(child: _ModelSelector()),
-                                SizedBox(width: Insets.lg),
-                                Spacer(),
-                                QuotaRing(),
+                              children: [
+                                const Flexible(
+                                  child: _ProviderAndModelSelector(),
+                                ),
+                                const SizedBox(width: Insets.lg),
+                                const Spacer(),
+                                if (context.select(
+                                  (ApiKeyCubit cubit) =>
+                                      cubit.state.provider ==
+                                      AiProvider.openRouter,
+                                ))
+                                  const QuotaRing(),
                               ],
                             ),
                           ),
@@ -191,6 +217,37 @@ class _ChatScreenState extends State<ChatScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+class _MobileProviderToggle extends StatelessWidget {
+  const _MobileProviderToggle();
+
+  @override
+  Widget build(BuildContext context) {
+    final generating = context.select(
+      (ChatBloc bloc) => bloc.state.isGenerating,
+    );
+    return Center(child: ProviderToggle(enabled: !generating));
+  }
+}
+
+class _ProviderAndModelSelector extends StatelessWidget {
+  const _ProviderAndModelSelector();
+
+  @override
+  Widget build(BuildContext context) {
+    final generating = context.select(
+      (ChatBloc bloc) => bloc.state.isGenerating,
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ProviderToggle(enabled: !generating),
+        const _ModelSelector(),
+      ],
     );
   }
 }

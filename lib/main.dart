@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
 import 'app.dart';
+import 'data/gemini/gemini_client.dart';
 import 'data/openrouter/openrouter_client.dart';
 import 'data/storage/api_key_storage.dart';
 import 'data/storage/chat_repository.dart';
@@ -19,6 +20,7 @@ Future<void> main() async {
   runApp(
     FreeChatApp(
       client: OpenRouterClient(),
+      geminiClient: GeminiClient(),
       keyStorage: ApiKeyStorage(),
       repository: repository,
     ),

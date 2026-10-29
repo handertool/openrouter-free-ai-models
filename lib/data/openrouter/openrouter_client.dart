@@ -28,7 +28,18 @@ class ChatChunk {
   final List<WebSource> sources;
 }
 
-class OpenRouterClient {
+abstract interface class ChatClient {
+  Future<List<AiModel>> listFreeModels({String? apiKey});
+
+  Stream<ChatChunk> streamChat({
+    required String apiKey,
+    required String model,
+    required List<Map<String, String>> messages,
+    bool liveData = false,
+  });
+}
+
+class OpenRouterClient implements ChatClient {
   OpenRouterClient({
     http.Client Function()? clientFactory,
     this.baseUrl = 'https://openrouter.ai/api/v1',
@@ -57,7 +68,8 @@ class OpenRouterClient {
 
   /// Lists free text-output chat models by OpenRouter's weekly token ranking.
   /// The auto router stays first.
-  Future<List<AiModel>> listFreeModels() async {
+  @override
+  Future<List<AiModel>> listFreeModels({String? apiKey}) async {
     final json = await _getJson(
       '/models?sort=top-weekly&max_price=0&output_modalities=text&limit=1000',
       apiKey: null,
@@ -110,6 +122,7 @@ class OpenRouterClient {
   ///
   /// With [liveData], the free datetime and web-fetch server tools are
   /// attached (see [LiveTools]); paid web search is never requested.
+  @override
   Stream<ChatChunk> streamChat({
     required String apiKey,
     required String model,
