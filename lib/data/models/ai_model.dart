@@ -5,6 +5,7 @@ class AiModel extends Equatable {
     required this.id,
     required this.name,
     this.contextLength,
+    this.maxCompletionTokens,
     this.inputModalities = const ['text'],
     this.description,
     this.supportedParameters,
@@ -18,6 +19,7 @@ class AiModel extends Equatable {
   final String id;
   final String name;
   final int? contextLength;
+  final int? maxCompletionTokens;
   final List<String> inputModalities;
   final String? description;
 
@@ -38,6 +40,7 @@ class AiModel extends Equatable {
       id: json['id'] as String,
       name: name.isNotEmpty ? name : json['id'] as String,
       contextLength: (json['context_length'] as num?)?.toInt(),
+      maxCompletionTokens: (json['max_completion_tokens'] as num?)?.toInt(),
       inputModalities:
           (architecture['input_modalities'] as List<dynamic>? ?? ['text'])
               .cast<String>(),
@@ -51,6 +54,7 @@ class AiModel extends Equatable {
     'id': id,
     'name': name,
     'context_length': contextLength,
+    'max_completion_tokens': maxCompletionTokens,
     'architecture': {'input_modalities': inputModalities},
     'description': description,
     'supported_parameters': ?supportedParameters,
@@ -82,6 +86,7 @@ class AiModel extends Equatable {
     id,
     name,
     contextLength,
+    maxCompletionTokens,
     inputModalities,
     supportedParameters,
   ];

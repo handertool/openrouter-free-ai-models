@@ -89,6 +89,7 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
   ) {
     final validating = state.status == ApiKeyStatus.validating;
     final isGemini = state.provider == AiProvider.gemini;
+    final isGroq = state.provider == AiProvider.groq;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -98,9 +99,14 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
         ),
         const SizedBox(height: 6),
         Text(
-          isGemini
-              ? 'Use Gemini models with a free API key from Google AI Studio.'
-              : 'Chat with free AI models on OpenRouter using your own key.',
+          switch (state.provider) {
+            AiProvider.openRouter =>
+              'Chat with free AI models on OpenRouter using your own key.',
+            AiProvider.gemini =>
+              'Use Gemini models with a free API key from Google AI Studio.',
+            AiProvider.groq =>
+              'Chat with Groq-hosted models using your own Groq API key.',
+          },
           style: theme.textTheme.bodyMedium?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -121,6 +127,21 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
               label: const Text('Open Google AI Studio'),
             ),
           ),
+        ] else if (isGroq) ...[
+          const _Step(1, 'Create a key in the Groq Console'),
+          const _Step(2, 'Copy your Groq API key'),
+          const _Step(3, 'Paste it below'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => launchUrl(
+                Uri.parse('https://console.groq.com/keys'),
+                mode: LaunchMode.externalApplication,
+              ),
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Open Groq Console'),
+            ),
+          ),
         ] else ...[
           const _Step(1, 'Sign in at openrouter.ai'),
           const _Step(2, 'Open Settings → Keys and create a key'),
@@ -136,7 +157,11 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
           enableSuggestions: false,
           decoration: InputDecoration(
             labelText: 'API key',
-            hintText: isGemini ? 'AIza…' : 'sk-or-v1-…',
+            hintText: isGemini
+                ? 'AIza…'
+                : isGroq
+                ? 'gsk_…'
+                : 'sk-or-v1-…',
             prefixIcon: const Icon(Icons.key_rounded),
             errorText: state.error,
             errorMaxLines: 3,
@@ -166,6 +191,27 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                 mode: LaunchMode.externalApplication,
               ),
               child: const Text('View Gemini limits'),
+            ),
+          ),
+        ],
+        if (isGroq) ...[
+          const SizedBox(height: 14),
+          Text(
+            'Groq model access and RPM, RPD, and TPM limits depend on your '
+            'organization. The API reports your effective limits in response '
+            'headers; check the Console for current per-model limits.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => launchUrl(
+                Uri.parse('https://console.groq.com/settings/limits'),
+                mode: LaunchMode.externalApplication,
+              ),
+              child: const Text('View Groq limits'),
             ),
           ),
         ],
@@ -208,6 +254,9 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                 isGemini
                     ? 'Stored only on this device in encrypted storage. '
                           'Google’s free tier has project-specific limits.'
+                    : isGroq
+                    ? 'Stored only on this device in encrypted storage. '
+                          'Groq limits vary by organization and model.'
                     : 'Stored only on this device in encrypted storage. Free models '
                           'have per-minute and daily request limits; your real limits '
                           'appear once connected. Free providers may log prompts.',

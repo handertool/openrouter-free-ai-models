@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'data/gemini/gemini_client.dart';
+import 'data/groq/groq_client.dart';
 import 'data/models/ai_provider.dart';
 import 'data/openrouter/openrouter_client.dart';
 import 'data/storage/api_key_storage.dart';
@@ -23,12 +24,14 @@ class FreeChatApp extends StatelessWidget {
     required this.keyStorage,
     required this.repository,
     this.geminiClient,
+    this.groqClient,
   });
 
   final OpenRouterClient client;
   final ApiKeyStorage keyStorage;
   final ChatRepository repository;
   final GeminiClient? geminiClient;
+  final GroqClient? groqClient;
 
   @override
   Widget build(BuildContext context) {
@@ -36,6 +39,7 @@ class FreeChatApp extends StatelessWidget {
       providers: [
         RepositoryProvider.value(value: client),
         RepositoryProvider.value(value: geminiClient ?? GeminiClient()),
+        RepositoryProvider.value(value: groqClient ?? GroqClient()),
         RepositoryProvider.value(value: repository),
       ],
       child: BlocProvider(
@@ -43,6 +47,7 @@ class FreeChatApp extends StatelessWidget {
           storage: keyStorage,
           client: client,
           geminiClient: context.read<GeminiClient>(),
+          groqClient: context.read<GroqClient>(),
           settings: repository,
         )..load(),
         child: MaterialApp(
@@ -88,7 +93,12 @@ class _HomeScope extends StatelessWidget {
     final provider = keyCubit.state.provider;
     final openRouter = context.read<OpenRouterClient>();
     final gemini = context.read<GeminiClient>();
-    final client = provider == AiProvider.gemini ? gemini : openRouter;
+    final groq = context.read<GroqClient>();
+    final client = switch (provider) {
+      AiProvider.openRouter => openRouter,
+      AiProvider.gemini => gemini,
+      AiProvider.groq => groq,
+    };
     final repository = ProviderChatRepository(
       repository: context.read<ChatRepository>(),
       provider: provider,
@@ -101,7 +111,7 @@ class _HomeScope extends StatelessWidget {
             create: (_) => ModelsCubit(
               client: client,
               repository: repository,
-              apiKey: provider == AiProvider.gemini ? apiKey : null,
+              apiKey: provider == AiProvider.openRouter ? null : apiKey,
               modelCacheVersion: provider == AiProvider.gemini ? 2 : 1,
             )..load(),
           ),
@@ -123,12 +133,16 @@ class _HomeScope extends StatelessWidget {
               client: client,
               repository: repository,
               apiKey: apiKey,
-              idPrefix: provider == AiProvider.gemini ? 'gemini:' : '',
+              idPrefix: switch (provider) {
+                AiProvider.openRouter => '',
+                AiProvider.gemini => 'gemini:',
+                AiProvider.groq => 'groq:',
+              },
             )..restoreLastConversation(),
           ),
         ],
         child: _UsageLifecycle(
-          gemini: provider == AiProvider.gemini,
+          openRouter: provider == AiProvider.openRouter,
           child: const ChatScreen(),
         ),
       ),
@@ -144,10 +158,10 @@ extension on UsageCubit {
 
 /// Pauses quota polling while the app is hidden and refreshes on return.
 class _UsageLifecycle extends StatefulWidget {
-  const _UsageLifecycle({required this.child, required this.gemini});
+  const _UsageLifecycle({required this.child, required this.openRouter});
 
   final Widget child;
-  final bool gemini;
+  final bool openRouter;
 
   @override
   State<_UsageLifecycle> createState() => _UsageLifecycleState();
@@ -162,10 +176,10 @@ class _UsageLifecycleState extends State<_UsageLifecycle> {
     final usage = context.read<UsageCubit>();
     _listener = AppLifecycleListener(
       onShow: () {
-        if (!widget.gemini) usage.setForeground(true);
+        if (widget.openRouter) usage.setForeground(true);
       },
       onResume: () {
-        if (!widget.gemini) usage.setForeground(true);
+        if (widget.openRouter) usage.setForeground(true);
       },
       onHide: () => usage.setForeground(false),
     );

@@ -103,14 +103,17 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                                 widget.title ?? 'Choose a model',
                                 style: theme.textTheme.titleLarge,
                               ),
-                              Text(
-                                provider == AiProvider.gemini
-                                    ? '${state.models.length} Gemini free-tier '
-                                          'models'
-                                    : '${state.models.length} free models · '
-                                          'live from OpenRouter',
-                                style: theme.textTheme.bodySmall,
-                              ),
+                              Text(switch (provider) {
+                                AiProvider.openRouter =>
+                                  '${state.models.length} free models · '
+                                      'live from OpenRouter',
+                                AiProvider.gemini =>
+                                  '${state.models.length} Gemini free-tier '
+                                      'models',
+                                AiProvider.groq =>
+                                  '${state.models.length} active Groq chat '
+                                      'models · live from Groq',
+                              }, style: theme.textTheme.bodySmall),
                             ],
                           ),
                         ),
@@ -319,6 +322,12 @@ class _ModelCard extends StatelessWidget {
                             _Badge(
                               Icons.menu_book_outlined,
                               formatContext(model.contextLength!),
+                            ),
+                          if (model.maxCompletionTokens != null)
+                            _Badge(
+                              Icons.output_rounded,
+                              '${formatContext(model.maxCompletionTokens!)} '
+                              'output',
                             ),
                           for (final m in extras)
                             _Badge(switch (m) {

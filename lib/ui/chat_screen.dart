@@ -4,10 +4,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../logic/api_key/api_key_cubit.dart';
 import '../data/openrouter/openrouter_exception.dart';
 import '../data/models/ai_provider.dart';
+import '../data/groq/groq_client.dart';
 import '../logic/chat/chat_bloc.dart';
 import '../logic/conversations/conversations_cubit.dart';
 import '../logic/models/models_cubit.dart';
@@ -142,6 +144,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         cubit.state.provider == AiProvider.openRouter,
                   ))
                     QuotaRing(compact: constraints.maxWidth < 420),
+                  if (context.select(
+                    (ApiKeyCubit cubit) =>
+                        cubit.state.provider == AiProvider.groq,
+                  ))
+                    const GroqLimitsButton(),
                   IconButton(
                     tooltip: 'New chat',
                     icon: const Icon(Icons.edit_square),
@@ -202,6 +209,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                       AiProvider.openRouter,
                                 ))
                                   const QuotaRing(),
+                                if (context.select(
+                                  (ApiKeyCubit cubit) =>
+                                      cubit.state.provider == AiProvider.groq,
+                                ))
+                                  const GroqLimitsButton(),
                               ],
                             ),
                           ),
@@ -219,6 +231,116 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
   }
+}
+
+class GroqLimitsButton extends StatelessWidget {
+  const GroqLimitsButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final client = context.read<GroqClient>();
+    return ValueListenableBuilder<GroqRateLimits?>(
+      valueListenable: client.rateLimits,
+      builder: (context, limits, _) => IconButton(
+        key: const Key('groqLimitsButton'),
+        tooltip: limits == null
+            ? 'Groq limits · waiting for API headers'
+            : 'Groq limits · ${limits.requestsRemaining ?? '—'}/'
+                  '${limits.requestsPerDay ?? '—'} requests today · '
+                  '${limits.tokensRemaining ?? '—'}/'
+                  '${limits.tokensPerMinute ?? '—'} tokens this minute',
+        onPressed: () => _showGroqLimits(context, limits),
+        icon: Icon(limits == null ? Icons.bolt_outlined : Icons.bolt_rounded),
+      ),
+    );
+  }
+
+  Future<void> _showGroqLimits(
+    BuildContext context,
+    GroqRateLimits? limits,
+  ) => showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: 560),
+    builder: (context) {
+      final theme = Theme.of(context);
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Groq rate limits', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Text(
+              limits == null
+                  ? 'Groq returns your effective request and token limits in '
+                        'API response headers. They will appear after the first '
+                        'model-list or chat response.'
+                  : 'Latest values from Groq response headers '
+                        '(${limits.updatedAt.toLocal()}).',
+            ),
+            if (limits != null) ...[
+              const SizedBox(height: 12),
+              _GroqLimitRow(
+                'Requests per day',
+                limits.requestsRemaining == null ||
+                        limits.requestsPerDay == null
+                    ? '—'
+                    : '${limits.requestsRemaining}/'
+                          '${limits.requestsPerDay}',
+              ),
+              _GroqLimitRow(
+                'Tokens per minute',
+                limits.tokensRemaining == null || limits.tokensPerMinute == null
+                    ? '—'
+                    : '${limits.tokensRemaining}/'
+                          '${limits.tokensPerMinute}',
+              ),
+              if (limits.requestsReset != null)
+                _GroqLimitRow('Requests reset', limits.requestsReset!),
+              if (limits.tokensReset != null)
+                _GroqLimitRow('Tokens reset', limits.tokensReset!),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'RPM and exact per-model limits vary by organization. Check '
+              'the Groq Console for current limits.',
+              style: theme.textTheme.bodySmall,
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => launchUrl(
+                  Uri.parse('https://console.groq.com/settings/limits'),
+                  mode: LaunchMode.externalApplication,
+                ),
+                child: const Text('Open Groq limits'),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+class _GroqLimitRow extends StatelessWidget {
+  const _GroqLimitRow(this.label, this.value);
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        Text(value, style: Theme.of(context).textTheme.titleSmall),
+      ],
+    ),
+  );
 }
 
 class _MobileProviderToggle extends StatelessWidget {
@@ -260,6 +382,9 @@ class _ModelSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = context.watch<ModelsCubit>().state;
+    final provider = context.select(
+      (ApiKeyCubit cubit) => cubit.state.provider,
+    );
     final selected = state.selected;
     final title = switch (state.status) {
       _ when selected != null => modelDisplayName(selected, selected.id),
@@ -299,7 +424,14 @@ class _ModelSelector extends StatelessWidget {
                             style: theme.textTheme.titleSmall,
                           ),
                           Text(
-                            '${state.models.length} free models',
+                            switch (provider) {
+                              AiProvider.openRouter =>
+                                '${state.models.length} free models',
+                              AiProvider.gemini =>
+                                '${state.models.length} Gemini models',
+                              AiProvider.groq =>
+                                '${state.models.length} Groq models',
+                            },
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(

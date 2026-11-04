@@ -94,4 +94,31 @@ void main() {
       expect(database.settings['gemini_selected_model'], 'gemini-3.8-flash');
     },
   );
+
+  test('isolates Groq conversations and settings', () async {
+    final database = InMemoryChatRepository();
+    final openRouter = ProviderChatRepository(
+      repository: database,
+      provider: AiProvider.openRouter,
+    );
+    final groq = ProviderChatRepository(
+      repository: database,
+      provider: AiProvider.groq,
+    );
+    final now = DateTime(2026, 10, 28);
+    final conversation = Conversation(
+      id: 'groq:groq-chat',
+      title: 'Groq chat',
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await groq.saveConversation(conversation);
+    await groq.setSetting('selected_model', 'llama-3.3-70b-versatile');
+
+    expect((await groq.conversations()).single.title, 'Groq chat');
+    expect(await openRouter.conversations(), isEmpty);
+    expect(await groq.getSetting('selected_model'), 'llama-3.3-70b-versatile');
+    expect(database.settings['groq_selected_model'], 'llama-3.3-70b-versatile');
+  });
 }

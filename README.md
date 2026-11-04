@@ -1,8 +1,9 @@
 # OpenRouter Free AI Models Chat
 
 A Flutter chat app (Android + Chrome/web) that talks to free models from
-[OpenRouter](https://openrouter.ai) or Google's Gemini Developer API using the
-user's own API key. Bloc for state management, Gotham-style dark theme.
+[OpenRouter](https://openrouter.ai), Google's Gemini Developer API, or
+[Groq](https://groq.com) using the user's own API key. Bloc for state
+management, Gotham-style dark theme.
 
 ---
 
@@ -22,13 +23,14 @@ user's own API key. Bloc for state management, Gotham-style dark theme.
 | R9 | Render model output properly (tables, bold, code — no raw `**`) | Done (Markdown) |
 | R10 | Chat history kept when switching chats | Done (bug fixed, see §6) |
 | R11 | Live data — **free only** (no paid web search), **off by default** | Done (date/time + read web pages) |
-| R12 | Switch between OpenRouter and Gemini providers | Done (shared chat and model-picker UI) |
+| R12 | Switch between OpenRouter, Gemini, and Groq providers | Done (shared chat and model-picker UI) |
 
 ### Tooling requirements
 - Flutter **3.47.x** (stable), Dart **3.13.x**. Managed with asdf; this project
   has no `.tool-versions`, so run with e.g. `export ASDF_FLUTTER_VERSION=3.47.8`.
 - Android minSdk 24 (required by `flutter_secure_storage`).
 - An OpenRouter API key (https://openrouter.ai/keys).
+- Optional Gemini and Groq API keys for their providers.
 
 ### OpenRouter facts the design relies on
 - Free models: id ends with `:free` (plus the `openrouter/free` auto router).
@@ -68,6 +70,23 @@ user's own API key. Bloc for state management, Gotham-style dark theme.
   storage. Gemini requests use Google's `x-goog-api-key` header.
 - Each provider has its own conversation list, message history, and model
   preferences. Existing OpenRouter conversations remain in the OpenRouter tab.
+
+### Groq free tier
+- The app fetches Groq's active hosted models from
+  `GET https://api.groq.com/openai/v1/models` and filters non-chat endpoints.
+  Model context-window and maximum-completion-token limits come directly from
+  each catalog entry and appear in the model picker.
+- Groq's model catalog does not contain RPM/RPD/TPM plan limits. The app reads
+  the daily-request and per-minute-token limits/remaining counts from Groq's
+  `x-ratelimit-*` response headers and shows the latest values in the top bar.
+  Exact organization and per-model limits (including RPM) are available in the
+  [Groq Console](https://console.groq.com/settings/limits); they vary by
+  organization and may change.
+- See Groq's official [models](https://console.groq.com/docs/models),
+  [rate-limits](https://console.groq.com/docs/rate-limits), and
+  [API reference](https://console.groq.com/docs/api-reference) documentation.
+- Groq API keys are stored separately in encrypted device storage and sent
+  using the `Authorization: Bearer` header.
 
 ---
 

@@ -84,6 +84,7 @@ void main() {
     await tester.tap(find.byKey(const Key('modelButton')));
     await tester.pumpAndSettle();
     expect(find.text('3 free models · live from OpenRouter'), findsOneWidget);
+    expect(find.byKey(const Key('composerModelChip')), findsNothing);
     await tester.tap(inPicker('Beta'));
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerSheet), findsNothing);

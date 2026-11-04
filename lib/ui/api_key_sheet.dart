@@ -183,9 +183,11 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
                         enableSuggestions: false,
                         decoration: InputDecoration(
                           labelText: 'New API key',
-                          hintText: provider == AiProvider.gemini
-                              ? 'AIza…'
-                              : 'sk-or-v1-…',
+                          hintText: switch (provider) {
+                            AiProvider.openRouter => 'sk-or-v1-…',
+                            AiProvider.gemini => 'AIza…',
+                            AiProvider.groq => 'gsk_…',
+                          },
                           prefixIcon: const Icon(Icons.key_rounded),
                           errorText: _error,
                           errorMaxLines: 3,

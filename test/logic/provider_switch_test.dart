@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openrouter_free_ai_models/app.dart';
 import 'package:openrouter_free_ai_models/data/gemini/gemini_client.dart';
+import 'package:openrouter_free_ai_models/data/groq/groq_client.dart';
 import 'package:openrouter_free_ai_models/data/models/ai_model.dart';
 import 'package:openrouter_free_ai_models/data/models/ai_provider.dart';
 import 'package:openrouter_free_ai_models/data/openrouter/openrouter_client.dart';
@@ -28,6 +29,30 @@ class _FakeGeminiClient extends GeminiClient {
     required List<Map<String, String>> messages,
     bool liveData = false,
   }) => Stream.value(ChatChunk(content: 'Gemini reply', model: model));
+}
+
+class _FakeGroqClient extends GroqClient {
+  @override
+  Future<void> validateApiKey(String apiKey) async {}
+
+  @override
+  Future<List<AiModel>> listFreeModels({String? apiKey}) async => const [
+    AiModel(
+      id: 'llama-3.3-70b-versatile',
+      name: 'Llama 3.3 70B',
+      contextLength: 131072,
+      maxCompletionTokens: 32768,
+      supportedParameters: [],
+    ),
+  ];
+
+  @override
+  Stream<ChatChunk> streamChat({
+    required String apiKey,
+    required String model,
+    required List<Map<String, String>> messages,
+    bool liveData = false,
+  }) => Stream.value(ChatChunk(content: 'Groq reply', model: model));
 }
 
 void main() {
@@ -112,5 +137,46 @@ void main() {
     expect(await ApiKeyStorage().read(provider: AiProvider.gemini), 'AIza-new');
     expect(await ApiKeyStorage().read(), 'sk-1');
     expect(await repository.getSetting('ai_provider'), 'gemini');
+  });
+
+  testWidgets('switches to Groq and sends through the Groq client', (
+    tester,
+  ) async {
+    disableAnimations(tester);
+    final repository = InMemoryChatRepository();
+    FlutterSecureStorage.setMockInitialValues({
+      'openrouter_api_key': 'sk-1',
+      'groq_api_key': 'gsk-test',
+    });
+
+    await tester.pumpWidget(
+      FreeChatApp(
+        client: FakeOpenRouterClient(models: testModels),
+        geminiClient: _FakeGeminiClient(),
+        groqClient: _FakeGroqClient(),
+        keyStorage: ApiKeyStorage(),
+        repository: repository,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groq'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ApiKeyScreen), findsNothing);
+    expect(find.byKey(const Key('groqLimitsButton')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('modelButton')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('active Groq chat models'), findsOneWidget);
+    await tester.tap(find.text('Llama 3.3 70B').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Groq reply'), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('composerField')), 'Hello');
+    await tester.tap(find.byKey(const Key('sendButton')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Groq reply'), findsOneWidget);
+    expect(repository.conversationsById.keys.single, startsWith('groq:'));
+    expect(await repository.getSetting('ai_provider'), 'groq');
   });
 }

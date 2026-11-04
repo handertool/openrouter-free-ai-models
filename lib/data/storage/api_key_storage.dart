@@ -10,12 +10,14 @@ class ApiKeyStorage {
 
   static const _openRouterKey = 'openrouter_api_key';
   static const _geminiKey = 'gemini_api_key';
+  static const _groqKey = 'groq_api_key';
 
   final FlutterSecureStorage _storage;
 
   String _key(AiProvider provider) => switch (provider) {
     AiProvider.openRouter => _openRouterKey,
     AiProvider.gemini => _geminiKey,
+    AiProvider.groq => _groqKey,
   };
 
   Future<String?> read({AiProvider provider = AiProvider.openRouter}) =>

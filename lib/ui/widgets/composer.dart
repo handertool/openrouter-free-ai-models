@@ -4,9 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../logic/chat/chat_bloc.dart';
 import '../../logic/models/models_cubit.dart';
-import '../model_picker_sheet.dart';
 import '../theme.dart';
-import 'model_avatar.dart';
 import 'toast.dart';
 
 /// Message box: multi-line input with the send/stop button on the same row,
@@ -61,7 +59,6 @@ class _ComposerState extends State<Composer> {
       (ChatBloc bloc) => bloc.state.isGenerating,
     );
     final models = context.watch<ModelsCubit>().state;
-    final selected = models.selected;
 
     return Padding(
       padding: _margin,
@@ -132,7 +129,7 @@ class _ComposerState extends State<Composer> {
                     padding: const EdgeInsets.only(bottom: Insets.xs),
                     child: _SendButton(
                       generating: generating,
-                      enabled: selected != null,
+                      enabled: models.selected != null,
                       onSend: widget.onSend,
                       onStop: () => context.read<ChatBloc>().add(
                         const ChatGenerationStopped(),
@@ -143,32 +140,15 @@ class _ComposerState extends State<Composer> {
               ),
               Row(
                 children: [
-                  Flexible(
-                    flex: 3,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 260),
-                      child: _ModelPill(
-                        label: selected == null
-                            ? 'Choose model'
-                            : modelDisplayName(selected, selected.id),
-                        modelId: selected?.id,
-                        onTap: models.models.isEmpty
-                            ? null
-                            : () => showModelPicker(context),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: Insets.sm),
                   _LiveToggle(
                     enabled: models.liveData,
-                    supported: selected?.supportsTools ?? true,
+                    supported: models.selected?.supportsTools ?? true,
                     onChanged: (v) =>
                         context.read<ModelsCubit>().setLiveData(v),
                   ),
                   if (widget.showShortcutHint) ...[
-                    const SizedBox(width: Insets.sm),
+                    const Spacer(),
                     Expanded(
-                      flex: 2,
                       child: Padding(
                         padding: const EdgeInsets.only(right: Insets.xs),
                         child: Text(
@@ -257,61 +237,6 @@ class _LiveToggle extends StatelessWidget {
                 ],
               ),
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ModelPill extends StatelessWidget {
-  const _ModelPill({
-    required this.label,
-    required this.modelId,
-    required this.onTap,
-  });
-
-  final String label;
-  final String? modelId;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      key: const Key('composerModelChip'),
-      color: scheme.surfaceContainer,
-      shape: StadiumBorder(side: BorderSide(color: scheme.outlineVariant)),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            Insets.xs,
-            Insets.xs,
-            Insets.sm,
-            Insets.xs,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ModelAvatar(modelId: modelId, size: 22),
-              const SizedBox(width: Insets.sm),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
-              ),
-              const SizedBox(width: Insets.xs),
-              Icon(
-                Icons.expand_more_rounded,
-                size: 18,
-                color: scheme.onSurfaceVariant,
-              ),
-            ],
           ),
         ),
       ),

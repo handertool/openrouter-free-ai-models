@@ -2,6 +2,7 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../data/gemini/gemini_client.dart';
+import '../../data/groq/groq_client.dart';
 import '../../data/models/ai_provider.dart';
 import '../../data/openrouter/openrouter_client.dart';
 import '../../data/openrouter/openrouter_exception.dart';
@@ -41,6 +42,7 @@ String maskApiKey(String key, {AiProvider provider = AiProvider.openRouter}) {
   final prefix = switch (provider) {
     AiProvider.openRouter => 'sk-or-v1-',
     AiProvider.gemini => 'AIza',
+    AiProvider.groq => 'gsk_',
   };
   final head = key.startsWith(prefix) ? prefix : '';
   final tail = key.length > head.length + 8
@@ -54,12 +56,14 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
     required this._storage,
     required this._client,
     this.geminiClient,
+    this.groqClient,
     this.settings,
   }) : super(const ApiKeyState(status: ApiKeyStatus.checking));
 
   final ApiKeyStorage _storage;
   final OpenRouterClient _client;
   final GeminiClient? geminiClient;
+  final GroqClient? groqClient;
   final ChatRepository? settings;
   static const _providerSetting = 'ai_provider';
 
@@ -102,6 +106,14 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
       final client = geminiClient;
       if (client == null) {
         throw StateError('Gemini API key validation is not configured.');
+      }
+      await client.validateApiKey(key);
+      return;
+    }
+    if (state.provider == AiProvider.groq) {
+      final client = groqClient;
+      if (client == null) {
+        throw StateError('Groq API key validation is not configured.');
       }
       await client.validateApiKey(key);
       return;

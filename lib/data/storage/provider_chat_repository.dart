@@ -7,17 +7,23 @@ class ProviderChatRepository implements ChatRepository {
   ProviderChatRepository({required this.repository, required this.provider});
 
   static const _geminiIdPrefix = 'gemini:';
+  static const _groqIdPrefix = 'groq:';
 
   final ChatRepository repository;
   final AiProvider provider;
 
   bool _owns(String id) => switch (provider) {
-    AiProvider.openRouter => !id.startsWith(_geminiIdPrefix),
+    AiProvider.openRouter =>
+      !id.startsWith(_geminiIdPrefix) && !id.startsWith(_groqIdPrefix),
     AiProvider.gemini => id.startsWith(_geminiIdPrefix),
+    AiProvider.groq => id.startsWith(_groqIdPrefix),
   };
 
-  String _settingKey(String key) =>
-      provider == AiProvider.gemini ? 'gemini_$key' : key;
+  String _settingKey(String key) => switch (provider) {
+    AiProvider.openRouter => key,
+    AiProvider.gemini => 'gemini_$key',
+    AiProvider.groq => 'groq_$key',
+  };
 
   @override
   Future<List<Conversation>> conversations() async => [
