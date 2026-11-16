@@ -165,6 +165,16 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
               color: scheme.onSurfaceVariant,
             ),
           ),
+          if (provider == AiProvider.nvidia) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Key verification sends a one-token test completion and uses '
+              'a small amount of your NVIDIA quota.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           AnimatedSize(
             duration: const Duration(milliseconds: 200),
@@ -187,6 +197,7 @@ class _ApiKeySheetState extends State<ApiKeySheet> {
                             AiProvider.openRouter => 'sk-or-v1-…',
                             AiProvider.gemini => 'AIza…',
                             AiProvider.groq => 'gsk_…',
+                            AiProvider.nvidia => 'nvapi-…',
                           },
                           prefixIcon: const Icon(Icons.key_rounded),
                           errorText: _error,

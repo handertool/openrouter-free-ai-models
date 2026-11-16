@@ -18,6 +18,7 @@ class ApiKeyStorage {
     AiProvider.openRouter => _openRouterKey,
     AiProvider.gemini => _geminiKey,
     AiProvider.groq => _groqKey,
+    AiProvider.nvidia => 'nvidia_api_key',
   };
 
   Future<String?> read({AiProvider provider = AiProvider.openRouter}) =>

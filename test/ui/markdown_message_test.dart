@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:openrouter_free_ai_models/data/models/chat_message.dart';
+import 'package:openrouter_free_ai_models/ui/message_bubble.dart';
 import 'package:openrouter_free_ai_models/ui/theme.dart';
 import 'package:openrouter_free_ai_models/ui/widgets/markdown_message.dart';
 
@@ -25,6 +27,45 @@ String _visibleText(WidgetTester tester) => tester
     .join('\n');
 
 void main() {
+  const trimNotice = 'Older messages were omitted from this request to fit the '
+      'token budget. Full history remains saved.';
+  Future<void> pumpReply(WidgetTester tester, String? note, {
+    MessageStatus status = MessageStatus.complete,
+  }) => tester.pumpWidget(MaterialApp(theme: AppTheme.dark(), home: Scaffold(
+    body: MessageBubble(message: ChatMessage(
+      id: 'reply', conversationId: 'chat', role: ChatRole.assistant,
+      content: status == MessageStatus.streaming ? '' : 'Answer',
+      createdAt: DateTime(2026), note: note, status: status,
+    )),
+  )));
+
+  testWidgets('trim notice is available on demand instead of below the answer', (tester) async {
+    await pumpReply(tester, trimNotice);
+    expect(find.text(trimNotice), findsNothing);
+    expect(find.byTooltip('Context details'), findsOneWidget);
+    await tester.tap(find.byTooltip('Context details'));
+    await tester.pumpAndSettle();
+    expect(find.text('Context details'), findsOneWidget);
+    expect(find.textContaining('Full history remains saved'), findsOneWidget);
+  });
+
+  testWidgets('fallback notices remain visible without repeating trim notice', (tester) async {
+    const fallback = 'Switched to a backup model.';
+    await pumpReply(tester, '$fallback $trimNotice');
+    expect(find.text(fallback), findsOneWidget);
+    expect(find.text('$fallback $trimNotice'), findsNothing);
+    expect(find.byTooltip('Context details'), findsOneWidget);
+    await pumpReply(tester, fallback);
+    expect(find.text(fallback), findsOneWidget);
+    expect(find.byTooltip('Context details'), findsNothing);
+  });
+
+  testWidgets('trimming alone does not show trying another model', (tester) async {
+    await pumpReply(tester, trimNotice, status: MessageStatus.streaming);
+    expect(find.text('Trying another model'), findsNothing);
+    expect(find.text('Thinking'), findsOneWidget);
+  });
+
   testWidgets('renders emphasis without literal asterisks', (tester) async {
     await _pump(tester, 'This is **bold**, *italic* and `code`.');
 

@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../data/gemini/gemini_client.dart';
 import '../../data/groq/groq_client.dart';
+import '../../data/nvidia/nvidia_client.dart';
 import '../../data/models/ai_provider.dart';
 import '../../data/openrouter/openrouter_client.dart';
 import '../../data/openrouter/openrouter_exception.dart';
@@ -43,6 +44,7 @@ String maskApiKey(String key, {AiProvider provider = AiProvider.openRouter}) {
     AiProvider.openRouter => 'sk-or-v1-',
     AiProvider.gemini => 'AIza',
     AiProvider.groq => 'gsk_',
+    AiProvider.nvidia => 'nvapi-',
   };
   final head = key.startsWith(prefix) ? prefix : '';
   final tail = key.length > head.length + 8
@@ -57,6 +59,7 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
     required this._client,
     this.geminiClient,
     this.groqClient,
+    this.nvidiaClient,
     this.settings,
   }) : super(const ApiKeyState(status: ApiKeyStatus.checking));
 
@@ -64,6 +67,7 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
   final OpenRouterClient _client;
   final GeminiClient? geminiClient;
   final GroqClient? groqClient;
+  final NvidiaClient? nvidiaClient;
   final ChatRepository? settings;
   static const _providerSetting = 'ai_provider';
 
@@ -102,6 +106,14 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
   }
 
   Future<void> _validate(String key) async {
+    if (state.provider == AiProvider.nvidia) {
+      final client = nvidiaClient;
+      if (client == null) {
+        throw StateError('NVIDIA API key validation is not configured.');
+      }
+      await client.validateApiKey(key);
+      return;
+    }
     if (state.provider == AiProvider.gemini) {
       final client = geminiClient;
       if (client == null) {

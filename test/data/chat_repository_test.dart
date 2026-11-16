@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:openrouter_free_ai_models/data/models/ai_profile.dart';
 import 'package:openrouter_free_ai_models/data/models/chat_message.dart';
 import 'package:openrouter_free_ai_models/data/models/conversation.dart';
+import 'package:openrouter_free_ai_models/data/models/document_citation.dart';
 import 'package:openrouter_free_ai_models/data/models/web_source.dart';
 import 'package:openrouter_free_ai_models/data/storage/chat_repository.dart';
 
@@ -120,6 +122,14 @@ void main() {
       sources: const [
         WebSource(url: 'https://en.wikipedia.org/wiki/Gotham', title: 'Gotham'),
       ],
+      documentCitations: const [
+        DocumentCitation(
+          documentId: 'project-paper',
+          documentName: 'paper.pdf',
+          pageNumber: 3,
+          passageId: 'passage',
+        ),
+      ],
     );
     await repo.saveMessage(reply);
     expect((await repo.messages('c')).single, reply);
@@ -176,6 +186,62 @@ void main() {
     expect(messages.single.sources, isEmpty);
     await upgraded.close();
     await dir.delete(recursive: true);
+  });
+
+  test('upgrades a version 3 database with project memory storage', () async {
+    final dir = await Directory.systemTemp.createTemp('project_memory_v3');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/chat.db';
+    final old = await databaseFactoryFfi.openDatabase(
+      path,
+      options: OpenDatabaseOptions(
+        version: 3,
+        onCreate: (db, _) async {
+          await db.execute('''CREATE TABLE conversations (
+              id TEXT PRIMARY KEY, title TEXT NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+              project_id TEXT
+            )''');
+          await db.execute('''CREATE TABLE messages (
+              id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL,
+              role TEXT NOT NULL, content TEXT NOT NULL,
+              created_at INTEGER NOT NULL, model_id TEXT,
+              status TEXT NOT NULL, error_text TEXT, note TEXT,
+              live_data INTEGER NOT NULL DEFAULT 0, sources TEXT
+            )''');
+          await db.execute('''CREATE TABLE projects (
+              id TEXT PRIMARY KEY, name TEXT NOT NULL, provider TEXT NOT NULL,
+              created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+            )''');
+          await db.execute(
+            'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+          );
+          await db.insert('projects', {
+            'id': 'existing-project',
+            'name': 'Existing project',
+            'provider': 'openRouter',
+            'created_at': 1,
+            'updated_at': 1,
+          });
+        },
+      ),
+    );
+    await old.close();
+
+    final upgraded = await SqfliteChatRepository.open(
+      factory: databaseFactoryFfi,
+      path: path,
+    );
+    addTearDown(upgraded.close);
+    final memory = UserMemory(
+      id: 'new-memory',
+      text: 'Saved after migration',
+      createdAt: t0,
+      updatedAt: t0,
+    );
+    await upgraded.saveProjectMemory('existing-project', memory);
+
+    expect(await upgraded.projectMemories('existing-project'), [memory]);
   });
 
   test('settings round-trip and overwrite', () async {

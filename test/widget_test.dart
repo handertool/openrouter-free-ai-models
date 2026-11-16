@@ -1,16 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openrouter_free_ai_models/app.dart';
+import 'package:openrouter_free_ai_models/data/models/ai_provider.dart';
+import 'package:openrouter_free_ai_models/data/models/document_passage.dart';
 import 'package:openrouter_free_ai_models/data/models/key_info.dart';
+import 'package:openrouter_free_ai_models/data/models/project.dart';
+import 'package:openrouter_free_ai_models/data/models/project_document.dart';
 import 'package:openrouter_free_ai_models/data/models/web_source.dart';
 import 'package:openrouter_free_ai_models/data/openrouter/openrouter_client.dart';
 import 'package:openrouter_free_ai_models/data/openrouter/openrouter_exception.dart';
 import 'package:openrouter_free_ai_models/data/openrouter/rate_limit.dart';
 import 'package:openrouter_free_ai_models/data/storage/api_key_storage.dart';
+import 'package:openrouter_free_ai_models/data/storage/provider_chat_repository.dart';
+import 'package:openrouter_free_ai_models/logic/memory/memory_cubit.dart';
+import 'package:openrouter_free_ai_models/ui/ai_profile_screen.dart';
 import 'package:openrouter_free_ai_models/ui/conversations_panel.dart';
 import 'package:openrouter_free_ai_models/ui/model_picker_sheet.dart';
+import 'package:openrouter_free_ai_models/ui/project_files_screen.dart';
 import 'package:openrouter_free_ai_models/ui/widgets/welcome_view.dart';
 
 import 'helpers/fakes.dart';
@@ -24,7 +33,11 @@ void main() {
     repo = InMemoryChatRepository();
   });
 
-  Future<void> pumpApp(WidgetTester tester, {bool withKey = true}) async {
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    bool withKey = true,
+    FakeProjectKnowledgeService? projectKnowledge,
+  }) async {
     // Looping animations honour reduced motion, which keeps pumpAndSettle
     // deterministic.
     tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -38,6 +51,7 @@ void main() {
         client: client,
         keyStorage: ApiKeyStorage(),
         repository: repo,
+        projectKnowledge: projectKnowledge,
       ),
     );
     await tester.pumpAndSettle();
@@ -47,6 +61,49 @@ void main() {
     of: find.byType(ModelPickerSheet),
     matching: find.text(text),
   );
+
+  for (final size in [const Size(390, 844), const Size(1280, 900)]) {
+    testWidgets('AI profile navigation preserves the chat scope at $size', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpApp(tester);
+      final memory = tester
+          .element(find.byKey(const Key('composerField')))
+          .read<MemoryCubit>();
+      await tester.enterText(
+        find.byKey(const Key('composerField')),
+        'Unsent question',
+      );
+      if (size.width < 840) {
+        await tester.tap(find.byTooltip('Open navigation menu'));
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(find.byKey(const Key('aiProfileTile')));
+      await tester.tap(find.byKey(const Key('aiProfileTile')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AiProfileScreen), findsOneWidget);
+      expect(
+        tester.element(find.byType(AiProfileScreen)).read<MemoryCubit>(),
+        same(memory),
+      );
+      expect(
+        tester
+            .widget<AiProfileScreen>(find.byType(AiProfileScreen))
+            .provider
+            .label,
+        'OpenRouter',
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(AiProfileScreen), findsNothing);
+      expect(find.text('Unsent question'), findsOneWidget);
+      expect(memory.isClosed, isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('asks for an API key, then opens the chat', (tester) async {
     await pumpApp(tester, withKey: false);
@@ -61,6 +118,181 @@ void main() {
     expect(find.byKey(const Key('composerField')), findsOneWidget);
     expect(find.byType(WelcomeView), findsOneWidget);
     expect(find.text('47/50'), findsOneWidget);
+  });
+
+  testWidgets('creates a project and assigns new chat to the selected space', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('createProjectButton')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('projectNameField')),
+      'Physics',
+    );
+    await tester.tap(find.byKey(const Key('saveProjectButton')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Physics'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('newChatButton')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('composerField')),
+      'Explain gravity',
+    );
+    await tester.tap(find.byKey(const Key('sendButton')));
+    await tester.pumpAndSettle();
+    final conversation = repo.conversationsById.values.single;
+    expect(conversation.projectId, isNotNull);
+    final projectId = conversation.projectId!;
+
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('projectRow_general')));
+    await tester.pumpAndSettle();
+    expect(find.text('Explain gravity'), findsNothing);
+
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(Key('projectRow_$projectId')));
+    await tester.pumpAndSettle();
+    expect(find.text('Explain gravity'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('activeProjectMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename project'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('projectNameField')),
+      'Physics Lab',
+    );
+    await tester.tap(find.byKey(const Key('saveProjectButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('Physics Lab'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('activeProjectMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete project'));
+    await tester.pumpAndSettle();
+    expect(repo.conversationsById.values.single.projectId, isNull);
+    expect(
+      repo.allMessages.any((message) => message.content == 'Explain gravity'),
+      isTrue,
+    );
+  });
+
+  testWidgets('project files are available only inside a project space', (
+    tester,
+  ) async {
+    final now = DateTime(2026);
+    await repo.saveProject(
+      Project(
+        id: 'research',
+        name: 'Research',
+        provider: AiProvider.openRouter,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await pumpApp(tester);
+
+    expect(find.byKey(const Key('openProjectSources')), findsNothing);
+    await _selectProject(tester, 'research');
+    await tester.tap(find.byKey(const Key('openProjectSources')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProjectFilesScreen), findsOneWidget);
+    expect(find.text('No PDFs in this project yet.'), findsOneWidget);
+  });
+
+  testWidgets('declining PDF consent keeps the draft and sends no request', (
+    tester,
+  ) async {
+    final project = await _saveProjectWithReadyPdf(repo);
+    final knowledge = FakeProjectKnowledgeService(
+      repository: repo,
+      passages: [
+        const DocumentPassage(
+          id: 'passage',
+          documentId: 'document',
+          pageNumber: 1,
+          ordinal: 0,
+          text: 'Private PDF evidence',
+        ),
+      ],
+    );
+    await pumpApp(tester, projectKnowledge: knowledge);
+    await _selectProject(tester, project.id);
+    await tester.enterText(
+      find.byKey(const Key('composerField')),
+      'Question about the PDF',
+    );
+    await tester.tap(find.byKey(const Key('sendButton')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Use project PDFs?'), findsOneWidget);
+    await tester.tap(find.text('Decline'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('composerField')))
+          .controller!
+          .text,
+      'Question about the PDF',
+    );
+    expect(client.requestedModels, isEmpty);
+    expect(knowledge.retrieveCount, 0);
+    final scoped = ProviderChatRepository(
+      repository: repo,
+      provider: AiProvider.openRouter,
+    );
+    expect(await scoped.hasProjectPdfConsent(project.id), isFalse);
+  });
+
+  testWidgets('approving PDF consent persists it before sending', (
+    tester,
+  ) async {
+    final project = await _saveProjectWithReadyPdf(repo);
+    final knowledge = FakeProjectKnowledgeService(
+      repository: repo,
+      passages: [
+        const DocumentPassage(
+          id: 'passage',
+          documentId: 'document',
+          pageNumber: 1,
+          ordinal: 0,
+          text: 'Private PDF evidence',
+        ),
+      ],
+    );
+    await pumpApp(tester, projectKnowledge: knowledge);
+    await _selectProject(tester, project.id);
+    await tester.enterText(
+      find.byKey(const Key('composerField')),
+      'Question about the PDF',
+    );
+    await tester.tap(find.byKey(const Key('sendButton')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Allow and continue'));
+    await tester.pumpAndSettle();
+
+    final scoped = ProviderChatRepository(
+      repository: repo,
+      provider: AiProvider.openRouter,
+    );
+    expect(await scoped.hasProjectPdfConsent(project.id), isTrue);
+    expect(knowledge.retrieveCount, 1);
+    expect(client.requestedModels, isNotEmpty);
+    expect(find.text('Question about the PDF'), findsOneWidget);
   });
 
   testWidgets('shows an error for an invalid key', (tester) async {
@@ -391,4 +623,39 @@ void main() {
     expect(client.requestedLiveData, [false]);
     expect(find.byKey(const Key('liveBadge')), findsNothing);
   });
+}
+
+Future<Project> _saveProjectWithReadyPdf(
+  InMemoryChatRepository repository,
+) async {
+  final now = DateTime(2026);
+  final project = Project(
+    id: 'pdf-project',
+    name: 'PDF project',
+    provider: AiProvider.openRouter,
+    createdAt: now,
+    updatedAt: now,
+  );
+  await repository.saveProject(project);
+  await repository.saveProjectDocument(
+    ProjectDocument(
+      id: 'document',
+      projectId: project.id,
+      name: 'research.pdf',
+      contentHash: 'hash',
+      storageReference: 'ref',
+      pageCount: 1,
+      status: ProjectDocumentStatus.ready,
+      createdAt: now,
+      updatedAt: now,
+    ),
+  );
+  return project;
+}
+
+Future<void> _selectProject(WidgetTester tester, String projectId) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(Key('projectRow_$projectId')));
+  await tester.pumpAndSettle();
 }

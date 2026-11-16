@@ -113,6 +113,8 @@ class _ModelPickerSheetState extends State<ModelPickerSheet> {
                                 AiProvider.groq =>
                                   '${state.models.length} active Groq chat '
                                       'models · live from Groq',
+                                AiProvider.nvidia =>
+                                  '${state.models.length} NVIDIA chat models · live from NVIDIA',
                               }, style: theme.textTheme.bodySmall),
                             ],
                           ),

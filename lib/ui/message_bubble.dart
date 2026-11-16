@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 
 import '../data/models/ai_model.dart';
 import '../data/models/chat_message.dart';
+import '../data/models/document_citation.dart';
 import '../data/models/web_source.dart';
 import 'theme.dart';
 import 'widgets/markdown_message.dart';
 import 'widgets/model_avatar.dart';
 import 'widgets/toast.dart';
 import 'widgets/typing_indicator.dart';
+import 'pdf_document_screen.dart';
 
 /// Width reserved for the assistant avatar column so replies align under the
 /// model name.
@@ -20,6 +22,7 @@ class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
     required this.message,
+    this.projectId,
     this.model,
     this.animate = false,
     this.showActions = false,
@@ -28,6 +31,7 @@ class MessageBubble extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final String? projectId;
   final AiModel? model;
   final bool animate;
 
@@ -42,6 +46,7 @@ class MessageBubble extends StatelessWidget {
         ? _UserMessage(message: message)
         : _AssistantMessage(
             message: message,
+            projectId: projectId,
             model: model,
             showActions: showActions,
             onRegenerate: onRegenerate,
@@ -124,6 +129,7 @@ class _UserMessage extends StatelessWidget {
 class _AssistantMessage extends StatelessWidget {
   const _AssistantMessage({
     required this.message,
+    required this.projectId,
     required this.model,
     required this.showActions,
     required this.onRegenerate,
@@ -131,6 +137,7 @@ class _AssistantMessage extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final String? projectId;
   final AiModel? model;
   final bool showActions;
   final VoidCallback? onRegenerate;
@@ -175,6 +182,34 @@ class _AssistantMessage extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
+              if (message.hasTrimmedContext)
+                SizedBox.square(
+                  dimension: 32,
+                  child: IconButton(
+                    tooltip: 'Context details',
+                    iconSize: 16,
+                    padding: EdgeInsets.zero,
+                    color: scheme.onSurfaceVariant,
+                    icon: const Icon(Icons.history_outlined),
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (dialogContext) => AlertDialog(
+                        title: const Text('Context details'),
+                        content: const Text(
+                          'This answer used recent messages to stay within the '
+                          'token budget. Earlier messages were not sent. '
+                          'Full history remains saved on this device.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
           Padding(
@@ -186,7 +221,7 @@ class _AssistantMessage extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: Insets.xs),
                     child: TypingIndicator(
-                      label: message.note != null
+                      label: message.informationalNote != null
                           ? 'Trying another model'
                           : message.liveData
                           ? 'Checking live sources'
@@ -207,6 +242,11 @@ class _AssistantMessage extends StatelessWidget {
                   ),
                 if (message.sources.isNotEmpty)
                   _Sources(sources: message.sources),
+                if (message.documentCitations.isNotEmpty)
+                  _DocumentCitations(
+                    citations: message.documentCitations,
+                    projectId: projectId,
+                  ),
                 _StatusChips(message: message),
                 if (!streaming)
                   _ActionRow(
@@ -259,6 +299,90 @@ class _LiveBadge extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DocumentCitations extends StatelessWidget {
+  const _DocumentCitations({required this.citations, this.projectId});
+
+  final List<DocumentCitation> citations;
+  final String? projectId;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final seenPages = <String>{};
+    final visible = [
+      for (final citation in citations)
+        if (seenPages.add('${citation.documentId}:${citation.pageNumber}'))
+          citation,
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: Insets.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'PDF CITATIONS',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              letterSpacing: 1.2,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: Insets.xs),
+          Wrap(
+            spacing: Insets.sm,
+            runSpacing: Insets.sm,
+            children: [
+              for (final citation in visible)
+                ActionChip(
+                  key: Key(
+                    'documentCitation-${citation.documentId}-${citation.pageNumber}',
+                  ),
+                  avatar: const Icon(Icons.picture_as_pdf_outlined, size: 16),
+                  label: Text(
+                    '${citation.documentName} · p. ${citation.pageNumber}',
+                  ),
+                  onPressed: () {
+                    final project = projectId;
+                    if (project == null) {
+                      showDialog<void>(
+                        context: context,
+                        builder: (dialogContext) => AlertDialog(
+                          title: const Text('PDF unavailable'),
+                          content: Text(
+                            '${citation.documentName} · Page '
+                            '${citation.pageNumber} is no longer available '
+                            'on this device.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialogContext),
+                              child: const Text('Close'),
+                            ),
+                          ],
+                        ),
+                      );
+                      return;
+                    }
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PdfDocumentScreen(
+                          projectId: project,
+                          documentId: citation.documentId,
+                          documentName: citation.documentName,
+                          pageNumber: citation.pageNumber,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -324,10 +448,11 @@ class _StatusChips extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chips = <Widget>[
-      if (message.note != null && message.status != MessageStatus.streaming)
+      if (message.informationalNote != null &&
+          message.status != MessageStatus.streaming)
         _InfoChip(
           icon: Icons.alt_route,
-          text: message.note!,
+          text: message.informationalNote!,
           color: scheme.tertiary,
         ),
       if (message.status == MessageStatus.stopped)

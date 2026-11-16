@@ -9,15 +9,21 @@ import 'package:url_launcher/url_launcher.dart';
 import '../logic/api_key/api_key_cubit.dart';
 import '../data/openrouter/openrouter_exception.dart';
 import '../data/models/ai_provider.dart';
+import '../data/models/project_document.dart';
+import '../data/rag/project_knowledge_service.dart';
+import '../data/storage/chat_repository.dart';
 import '../data/groq/groq_client.dart';
 import '../logic/chat/chat_bloc.dart';
 import '../logic/conversations/conversations_cubit.dart';
 import '../logic/models/models_cubit.dart';
+import '../logic/project_files/project_files_cubit.dart';
+import '../logic/projects/projects_cubit.dart';
 import '../logic/usage/usage_cubit.dart';
 import 'api_key_sheet.dart';
 import 'conversations_panel.dart';
 import 'message_bubble.dart';
 import 'model_picker_sheet.dart';
+import 'project_files_screen.dart';
 import 'provider_toggle.dart';
 import 'theme.dart';
 import 'widgets/composer.dart';
@@ -37,6 +43,7 @@ class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
+  bool _preparingToSend = false;
 
   @override
   void dispose() {
@@ -46,29 +53,155 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _send([String? text]) {
+  Widget _projectFilesScope(String projectId, Widget child) {
+    final repository = context.read<ChatRepository>();
+    final knowledge = context.read<ProjectKnowledgeService>();
+    return RepositoryProvider<ProjectKnowledgeService>.value(
+      value: knowledge,
+      child: BlocProvider<ProjectFilesCubit>(
+        key: ValueKey(projectId),
+        create: (_) => ProjectFilesCubit(
+          projectId: projectId,
+          repository: repository,
+          knowledge: knowledge,
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  Future<void> _openProjectSources(String projectId) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _projectFilesScope(
+          projectId,
+          ProjectFilesScreen(projectId: projectId),
+        ),
+      ),
+    );
+  }
+
+  Widget _projectSourcesPane(String projectId, ColorScheme scheme) => SizedBox(
+    key: const Key('projectSourcesPanel'),
+    width: Layout.sourcesPanelWidth,
+    child: Material(
+      color: scheme.surfaceContainerLow,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: Insets.lg,
+              vertical: Insets.md,
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Sources',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: _projectFilesScope(projectId, const ProjectFilesPanel()),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _projectSourcesAction(String projectId, {required bool compact}) {
+    if (compact) {
+      return IconButton(
+        key: const Key('openProjectSources'),
+        tooltip: 'Sources',
+        icon: const Icon(Icons.folder_open_outlined),
+        onPressed: () => _openProjectSources(projectId),
+      );
+    }
+    return TextButton.icon(
+      key: const Key('openProjectSources'),
+      onPressed: () => _openProjectSources(projectId),
+      icon: const Icon(Icons.folder_open_outlined),
+      label: const Text('Sources'),
+    );
+  }
+
+  Future<void> _send([String? text]) async {
     final models = context.read<ModelsCubit>().state;
     final modelId = models.selectedId;
     final message = (text ?? _input.text).trim();
     if (modelId == null || message.isEmpty) return;
-    if (context.read<ChatBloc>().state.isGenerating) return;
-    HapticFeedback.lightImpact();
-    final live = models.liveDataFor(modelId);
-    context.read<ChatBloc>().add(
-      ChatMessageSent(
-        text: message,
-        modelId: modelId,
-        fallbackModelIds: models.fallbackIdsFor(modelId, requireTools: live),
-        liveData: live,
-      ),
-    );
-    _input.clear();
-    if (_scroll.hasClients) {
-      _scroll.animateTo(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
+    if (_preparingToSend || context.read<ChatBloc>().state.isGenerating) return;
+    if (!_projectsReady()) return;
+    _preparingToSend = true;
+    final projects = context.read<ProjectsCubit>();
+    final projectId = projects.state.activeProjectId;
+    final repository = context.read<ChatRepository>();
+    final provider = context.read<ApiKeyCubit>().state.provider;
+    try {
+      if (projectId != null &&
+          !await repository.hasProjectPdfConsent(projectId)) {
+        final documents = await repository.projectDocuments(projectId);
+        final hasReadyPdf = documents.any(
+          (document) => document.status == ProjectDocumentStatus.ready,
+        );
+        if (hasReadyPdf) {
+          if (!mounted) return;
+          final consented = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Use project PDFs?'),
+              content: Text(
+                'Your PDFs stay on this device. Selected excerpts and your '
+                'question will be sent to ${provider.label} for this answer.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Decline'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Allow and continue'),
+                ),
+              ],
+            ),
+          );
+          if (consented != true || !mounted) return;
+          await repository.setProjectPdfConsent(projectId, true);
+        }
+      }
+      if (!mounted) return;
+      if (projects.state.activeProjectId != projectId || !_projectsReady()) {
+        return;
+      }
+      HapticFeedback.lightImpact();
+      final live = models.liveDataFor(modelId);
+      context.read<ChatBloc>().add(
+        ChatMessageSent(
+          text: message,
+          modelId: modelId,
+          fallbackModelIds: models.fallbackIdsFor(modelId, requireTools: live),
+          liveData: live,
+        ),
       );
+      if (text == null || _input.text.trim() == message) _input.clear();
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    } on StateError catch (error) {
+      if (mounted) showToast(context, 'Could not prepare project PDFs: $error');
+    } on UnsupportedError catch (error) {
+      if (mounted) showToast(context, 'Could not prepare project PDFs: $error');
+    } on Exception catch (error) {
+      if (mounted) showToast(context, 'Could not prepare project PDFs: $error');
+    } finally {
+      _preparingToSend = false;
     }
   }
 
@@ -84,150 +217,243 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  void _newChat() =>
+  bool _projectsReady() {
+    final projectsCubit = context.read<ProjectsCubit>();
+    final projects = projectsCubit.state;
+    if (projects.loaded) {
+      final chat = context.read<ChatBloc>();
+      if (chat.isPreparingToSend) {
+        showToast(context, 'Please wait while your message is being saved.');
+        return false;
+      }
+      if (!projectsCubit.isMutating &&
+          chat.isProjectReadyFor(projects.activeProjectId)) {
+        return true;
+      }
+      if (chat.state.navigationError != null) {
+        _showNavigationError(chat.state.navigationError!);
+      } else {
+        showToast(context, 'Switching project spaces. Please try again.');
+      }
+      return false;
+    }
+    showToast(
+      context,
+      projects.error == null
+          ? 'Project spaces are still loading.'
+          : 'Project spaces are unavailable. Open the chat sidebar to retry.',
+    );
+    return false;
+  }
+
+  void _showNavigationError(String message) {
+    showToast(
+      context,
+      message,
+      action: SnackBarAction(
+        label: 'Retry',
+        onPressed: () {
+          final projects = context.read<ProjectsCubit>().state;
+          if (projects.loaded) {
+            context.read<ChatBloc>().add(
+              ChatProjectChanged(projects.activeProjectId),
+            );
+          }
+        },
+      ),
+    );
+  }
+
+  void _newChat() {
+    if (_projectsReady()) {
       context.read<ChatBloc>().add(const ChatConversationOpened(null));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return BlocListener<ChatBloc, ChatState>(
-      listenWhen: (prev, curr) =>
-          (prev.isGenerating && !curr.isGenerating) ||
-          prev.conversation?.id != curr.conversation?.id,
+    return BlocListener<ProjectsCubit, ProjectsState>(
+      listenWhen: (previous, current) =>
+          (!previous.loaded && current.loaded) ||
+          (previous.error != current.error && current.error != null),
       listener: (context, state) {
-        context.read<ConversationsCubit>().load();
-        if (state.isGenerating) return;
-        final provider = context.read<ApiKeyCubit>().state.provider;
-        if (provider == AiProvider.openRouter) {
-          context.read<UsageCubit>().refresh();
-        }
-        final last = state.messages.isEmpty ? null : state.messages.last;
-        if (last?.errorText == OpenRouterException.unauthorizedMessage) {
+        if (state.loaded) {
+          context.read<ChatBloc>().restoreLastConversation();
+        } else {
           showToast(
             context,
-            'Your API key was rejected.',
-            action: SnackBarAction(
-              label: 'Update key',
-              onPressed: () => showApiKeySheet(context),
-            ),
+            'Project spaces are unavailable. Open the chat sidebar to retry.',
           );
         }
       },
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = constraints.maxWidth >= Layout.expandedBreakpoint;
-          final scheme = Theme.of(context).colorScheme;
-          final conversation = _ConversationArea(
-            controller: _scroll,
-            input: _input,
-            focus: _focus,
-            onSend: _send,
-            onRegenerate: _regenerate,
-            showShortcutHint: wide || (kIsWeb && constraints.maxWidth >= 600),
-          );
-
-          if (!wide) {
-            return Scaffold(
-              drawer: Drawer(
-                width: math.min(320, constraints.maxWidth * 0.86),
-                child: const ConversationsPanel(),
+      child: BlocListener<ChatBloc, ChatState>(
+        listenWhen: (prev, curr) =>
+            (prev.isGenerating && !curr.isGenerating) ||
+            prev.conversation?.id != curr.conversation?.id ||
+            (prev.navigationError != curr.navigationError &&
+                curr.navigationError != null),
+        listener: (context, state) {
+          if (state.navigationError != null) {
+            _showNavigationError(state.navigationError!);
+            return;
+          }
+          context.read<ConversationsCubit>().load();
+          if (state.isGenerating) return;
+          final provider = context.read<ApiKeyCubit>().state.provider;
+          if (provider == AiProvider.openRouter) {
+            context.read<UsageCubit>().refresh();
+          }
+          final last = state.messages.isEmpty ? null : state.messages.last;
+          if (last?.errorText == OpenRouterException.unauthorizedMessage) {
+            showToast(
+              context,
+              'Your API key was rejected.',
+              action: SnackBarAction(
+                label: 'Update key',
+                onPressed: () => showApiKeySheet(context),
               ),
-              appBar: AppBar(
-                titleSpacing: 0,
-                title: const _ModelSelector(),
-                toolbarHeight: math.max(
-                  kToolbarHeight,
-                  40 + 24 * MediaQuery.textScalerOf(context).scale(1),
-                ),
-                actions: [
-                  if (context.select(
-                    (ApiKeyCubit cubit) =>
-                        cubit.state.provider == AiProvider.openRouter,
-                  ))
-                    QuotaRing(compact: constraints.maxWidth < 420),
-                  if (context.select(
-                    (ApiKeyCubit cubit) =>
-                        cubit.state.provider == AiProvider.groq,
-                  ))
-                    const GroqLimitsButton(),
-                  IconButton(
-                    tooltip: 'New chat',
-                    icon: const Icon(Icons.edit_square),
-                    onPressed: _newChat,
-                  ),
-                  const SizedBox(width: Insets.xs),
-                ],
-                bottom: const PreferredSize(
-                  preferredSize: Size.fromHeight(56),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: EdgeInsets.symmetric(vertical: Insets.xs),
-                        child: _MobileProviderToggle(),
-                      ),
-                      Divider(height: 1),
-                    ],
-                  ),
-                ),
-              ),
-              body: SafeArea(top: false, child: conversation),
             );
           }
+        },
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= Layout.expandedBreakpoint;
+            final projectState = context.watch<ProjectsCubit>().state;
+            final activeProjectId = projectState.loaded
+                ? projectState.activeProjectId
+                : null;
+            final showSourcesPane =
+                activeProjectId != null &&
+                constraints.maxWidth >= Layout.sourcesPanelBreakpoint;
+            final scheme = Theme.of(context).colorScheme;
+            final conversation = _ConversationArea(
+              controller: _scroll,
+              input: _input,
+              focus: _focus,
+              onSend: _send,
+              onRegenerate: _regenerate,
+              showShortcutHint: wide || (kIsWeb && constraints.maxWidth >= 600),
+            );
 
-          return Scaffold(
-            body: SafeArea(
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: Layout.sidePanelWidth,
-                    child: Material(
-                      color: scheme.surfaceContainerLow,
-                      child: const ConversationsPanel(closeOnSelect: false),
-                    ),
+            if (!wide) {
+              return Scaffold(
+                drawer: Drawer(
+                  width: math.min(320, constraints.maxWidth * 0.86),
+                  child: const ConversationsPanel(),
+                ),
+                appBar: AppBar(
+                  titleSpacing: 0,
+                  title: const _ModelSelector(),
+                  toolbarHeight: math.max(
+                    kToolbarHeight,
+                    40 + 24 * MediaQuery.textScalerOf(context).scale(1),
                   ),
-                  const VerticalDivider(width: 1),
-                  Expanded(
+                  actions: [
+                    if (activeProjectId != null && !showSourcesPane)
+                      _projectSourcesAction(
+                        activeProjectId,
+                        compact: constraints.maxWidth < 360,
+                      ),
+                    if (context.select(
+                      (ApiKeyCubit cubit) =>
+                          cubit.state.provider == AiProvider.openRouter,
+                    ))
+                      QuotaRing(compact: constraints.maxWidth < 420),
+                    if (context.select(
+                      (ApiKeyCubit cubit) =>
+                          cubit.state.provider == AiProvider.groq,
+                    ))
+                      const GroqLimitsButton(),
+                    IconButton(
+                      tooltip: 'New chat',
+                      icon: const Icon(Icons.edit_square),
+                      onPressed: _newChat,
+                    ),
+                    const SizedBox(width: Insets.xs),
+                  ],
+                  bottom: const PreferredSize(
+                    preferredSize: Size.fromHeight(56),
                     child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 64),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: Insets.lg,
-                              vertical: Insets.sm,
-                            ),
-                            child: Row(
-                              children: [
-                                const Flexible(
-                                  child: _ProviderAndModelSelector(),
-                                ),
-                                const SizedBox(width: Insets.lg),
-                                const Spacer(),
-                                if (context.select(
-                                  (ApiKeyCubit cubit) =>
-                                      cubit.state.provider ==
-                                      AiProvider.openRouter,
-                                ))
-                                  const QuotaRing(),
-                                if (context.select(
-                                  (ApiKeyCubit cubit) =>
-                                      cubit.state.provider == AiProvider.groq,
-                                ))
-                                  const GroqLimitsButton(),
-                              ],
-                            ),
-                          ),
+                        Padding(
+                          padding: EdgeInsets.symmetric(vertical: Insets.xs),
+                          child: _MobileProviderToggle(),
                         ),
-                        const Divider(),
-                        Expanded(child: conversation),
+                        Divider(height: 1),
                       ],
                     ),
                   ),
-                ],
+                ),
+                body: SafeArea(top: false, child: conversation),
+              );
+            }
+
+            return Scaffold(
+              body: SafeArea(
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: Layout.sidePanelWidth,
+                      child: Material(
+                        color: scheme.surfaceContainerLow,
+                        child: const ConversationsPanel(closeOnSelect: false),
+                      ),
+                    ),
+                    const VerticalDivider(width: 1),
+                    if (showSourcesPane) ...[
+                      _projectSourcesPane(activeProjectId, scheme),
+                      const VerticalDivider(width: 1),
+                    ],
+                    Expanded(
+                      child: Column(
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 64),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: Insets.lg,
+                                vertical: Insets.sm,
+                              ),
+                              child: Row(
+                                children: [
+                                  const Flexible(
+                                    child: _ProviderAndModelSelector(),
+                                  ),
+                                  const SizedBox(width: Insets.lg),
+                                  const Spacer(),
+                                  if (activeProjectId != null &&
+                                      !showSourcesPane)
+                                    _projectSourcesAction(
+                                      activeProjectId,
+                                      compact: false,
+                                    ),
+                                  if (context.select(
+                                    (ApiKeyCubit cubit) =>
+                                        cubit.state.provider ==
+                                        AiProvider.openRouter,
+                                  ))
+                                    const QuotaRing(),
+                                  if (context.select(
+                                    (ApiKeyCubit cubit) =>
+                                        cubit.state.provider == AiProvider.groq,
+                                  ))
+                                    const GroqLimitsButton(),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const Divider(),
+                          Expanded(child: conversation),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -431,6 +657,8 @@ class _ModelSelector extends StatelessWidget {
                                 '${state.models.length} Gemini models',
                               AiProvider.groq =>
                                 '${state.models.length} Groq models',
+                              AiProvider.nvidia =>
+                                '${state.models.length} NVIDIA models',
                             },
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -594,6 +822,7 @@ class _MessageListState extends State<_MessageList> {
                 return MessageBubble(
                   key: ValueKey(message.id),
                   message: message,
+                  projectId: chat.conversation?.projectId,
                   model: models.byId(message.modelId),
                   animate: i < 2,
                   showActions: i == 0 && canAct,

@@ -190,6 +190,8 @@ class GroqClient implements ChatClient {
     required String model,
     required List<Map<String, String>> messages,
     bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
   }) async* {
     final client = _clientFactory();
     try {
@@ -198,7 +200,12 @@ class GroqClient implements ChatClient {
             ..headers.addAll(_headers(apiKey))
             ..body = jsonEncode({
               'model': model,
-              'messages': messages,
+              'max_completion_tokens': ?maxOutputTokens,
+              'messages': [
+                if (systemContext?.trim().isNotEmpty == true)
+                  {'role': 'system', 'content': systemContext!.trim()},
+                ...messages,
+              ],
               'stream': true,
             });
 

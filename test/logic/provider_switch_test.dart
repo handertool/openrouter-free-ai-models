@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openrouter_free_ai_models/app.dart';
 import 'package:openrouter_free_ai_models/data/gemini/gemini_client.dart';
 import 'package:openrouter_free_ai_models/data/groq/groq_client.dart';
+import 'package:openrouter_free_ai_models/data/nvidia/nvidia_client.dart';
 import 'package:openrouter_free_ai_models/data/models/ai_model.dart';
 import 'package:openrouter_free_ai_models/data/models/ai_provider.dart';
 import 'package:openrouter_free_ai_models/data/openrouter/openrouter_client.dart';
@@ -28,6 +29,8 @@ class _FakeGeminiClient extends GeminiClient {
     required String model,
     required List<Map<String, String>> messages,
     bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
   }) => Stream.value(ChatChunk(content: 'Gemini reply', model: model));
 }
 
@@ -52,7 +55,29 @@ class _FakeGroqClient extends GroqClient {
     required String model,
     required List<Map<String, String>> messages,
     bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
   }) => Stream.value(ChatChunk(content: 'Groq reply', model: model));
+}
+
+class _FakeNvidiaClient extends NvidiaClient {
+  @override
+  Future<void> validateApiKey(String apiKey) async {}
+
+  @override
+  Future<List<AiModel>> listFreeModels({String? apiKey}) async => const [
+    AiModel(id: 'meta/llama-3.1-8b-instruct', name: 'NVIDIA Llama'),
+  ];
+
+  @override
+  Stream<ChatChunk> streamChat({
+    required String apiKey,
+    required String model,
+    required List<Map<String, String>> messages,
+    bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
+  }) => Stream.value(ChatChunk(content: 'NVIDIA reply', model: model));
 }
 
 void main() {
@@ -61,6 +86,44 @@ void main() {
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
   }
+
+  testWidgets('NVIDIA key setup and chat remain isolated from OpenRouter', (
+    tester,
+  ) async {
+    disableAnimations(tester);
+    final repository = InMemoryChatRepository();
+    FlutterSecureStorage.setMockInitialValues({'openrouter_api_key': 'sk-1'});
+    await tester.pumpWidget(
+      FreeChatApp(
+        client: FakeOpenRouterClient(models: testModels),
+        nvidiaClient: _FakeNvidiaClient(),
+        keyStorage: ApiKeyStorage(),
+        repository: repository,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NVIDIA'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect NVIDIA'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('apiKeyField')), 'nvapi-test');
+    await tester.ensureVisible(find.text('Verify & save'));
+    await tester.tap(find.text('Verify & save'));
+    await tester.pumpAndSettle();
+    expect(
+      await ApiKeyStorage().read(provider: AiProvider.nvidia),
+      'nvapi-test',
+    );
+    expect(await ApiKeyStorage().read(), 'sk-1');
+    await tester.enterText(find.byKey(const Key('composerField')), 'Hello');
+    await tester.tap(find.byKey(const Key('sendButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('NVIDIA reply'), findsOneWidget);
+    expect(repository.conversationsById.keys.single, startsWith('nvidia:'));
+    await tester.tap(find.text('OpenRouter').first);
+    await tester.pumpAndSettle();
+    expect(find.text('NVIDIA reply'), findsNothing);
+    expect(repository.conversationsById, hasLength(1));
+  });
 
   testWidgets(
     'switches provider, shows Gemini models and sends through Gemini',

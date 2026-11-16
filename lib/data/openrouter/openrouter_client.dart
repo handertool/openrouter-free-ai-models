@@ -36,6 +36,8 @@ abstract interface class ChatClient {
     required String model,
     required List<Map<String, String>> messages,
     bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
   });
 }
 
@@ -128,6 +130,8 @@ class OpenRouterClient implements ChatClient {
     required String model,
     required List<Map<String, String>> messages,
     bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
   }) async* {
     final client = _clientFactory();
     try {
@@ -136,11 +140,15 @@ class OpenRouterClient implements ChatClient {
             ..headers.addAll(_headers(apiKey))
             ..body = jsonEncode({
               'model': model,
+              'max_tokens': ?maxOutputTokens,
               'messages': [
-                if (liveData)
+                if (liveData || systemContext?.trim().isNotEmpty == true)
                   {
                     'role': 'system',
-                    'content': LiveTools.systemPrompt(_clock()),
+                    'content': [
+                      if (liveData) LiveTools.systemPrompt(_clock()),
+                      if (systemContext?.trim().isNotEmpty == true) systemContext!.trim(),
+                    ].join('\n\n'),
                   },
                 ...messages,
               ],

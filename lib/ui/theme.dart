@@ -24,6 +24,8 @@ abstract final class Layout {
   /// Material 3 "expanded" window class: show the permanent side panel.
   static const expandedBreakpoint = 840.0;
   static const sidePanelWidth = 300.0;
+  static const sourcesPanelBreakpoint = 1240.0;
+  static const sourcesPanelWidth = 320.0;
 
   /// Readable line length for the conversation column.
   static const contentMaxWidth = 760.0;
@@ -96,6 +98,10 @@ class AppTheme {
       bodyMedium: base.bodyMedium?.copyWith(fontSize: 15, height: 1.5),
       labelSmall: base.labelSmall?.copyWith(letterSpacing: 0.4),
     );
+    final fieldBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: scheme.outlineVariant),
+    );
     return ThemeData(
       colorScheme: scheme,
       brightness: Brightness.dark,
@@ -143,10 +149,8 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: scheme.surfaceContainerHigh,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide.none,
-        ),
+        border: fieldBorder,
+        enabledBorder: fieldBorder,
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: const BorderSide(color: signal, width: 1.2),

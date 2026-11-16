@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:equatable/equatable.dart';
 
+import 'document_citation.dart';
 import 'web_source.dart';
 
 enum ChatRole { user, assistant }
@@ -9,6 +10,10 @@ enum ChatRole { user, assistant }
 enum MessageStatus { complete, streaming, error, stopped }
 
 class ChatMessage extends Equatable {
+  static const contextTrimNotice =
+      'Older messages were omitted from this request to fit the token '
+      'budget. Full history remains saved.';
+
   const ChatMessage({
     required this.id,
     required this.conversationId,
@@ -21,6 +26,7 @@ class ChatMessage extends Equatable {
     this.note,
     this.liveData = false,
     this.sources = const [],
+    this.documentCitations = const [],
   });
 
   final String id;
@@ -41,7 +47,17 @@ class ChatMessage extends Equatable {
   /// Pages the reply cited.
   final List<WebSource> sources;
 
+  /// Project PDF passages cited by the reply.
+  final List<DocumentCitation> documentCitations;
+
   bool get isUser => role == ChatRole.user;
+
+  bool get hasTrimmedContext => note?.contains(contextTrimNotice) ?? false;
+
+  String? get informationalNote {
+    final remaining = note?.replaceAll(contextTrimNotice, '').trim();
+    return remaining == null || remaining.isEmpty ? null : remaining;
+  }
 
   ChatMessage copyWith({
     String? content,
@@ -50,6 +66,7 @@ class ChatMessage extends Equatable {
     String? errorText,
     String? note,
     List<WebSource>? sources,
+    List<DocumentCitation>? documentCitations,
   }) {
     return ChatMessage(
       id: id,
@@ -63,6 +80,7 @@ class ChatMessage extends Equatable {
       note: note ?? this.note,
       liveData: liveData,
       sources: sources ?? this.sources,
+      documentCitations: documentCitations ?? this.documentCitations,
     );
   }
 
@@ -80,6 +98,11 @@ class ChatMessage extends Equatable {
     'sources': sources.isEmpty
         ? null
         : jsonEncode([for (final s in sources) s.toJson()]),
+    'document_sources': documentCitations.isEmpty
+        ? null
+        : jsonEncode([
+            for (final citation in documentCitations) citation.toJson(),
+          ]),
   };
 
   factory ChatMessage.fromRow(Map<String, Object?> row) => ChatMessage(
@@ -94,6 +117,9 @@ class ChatMessage extends Equatable {
     note: row['note'] as String?,
     liveData: (row['live_data'] as int? ?? 0) == 1,
     sources: _decodeSources(row['sources'] as String?),
+    documentCitations: _decodeDocumentCitations(
+      row['document_sources'] as String?,
+    ),
   );
 
   static List<WebSource> _decodeSources(String? raw) {
@@ -102,6 +128,18 @@ class ChatMessage extends Equatable {
       return [
         for (final s in jsonDecode(raw) as List<dynamic>)
           WebSource.fromJson(s as Map<String, dynamic>),
+      ];
+    } on Object {
+      return const [];
+    }
+  }
+
+  static List<DocumentCitation> _decodeDocumentCitations(String? raw) {
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      return [
+        for (final citation in jsonDecode(raw) as List<dynamic>)
+          DocumentCitation.fromJson(citation as Map<String, dynamic>),
       ];
     } on Object {
       return const [];
@@ -121,5 +159,6 @@ class ChatMessage extends Equatable {
     note,
     liveData,
     sources,
+    documentCitations,
   ];
 }

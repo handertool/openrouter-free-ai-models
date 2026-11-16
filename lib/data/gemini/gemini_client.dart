@@ -86,6 +86,7 @@ class GeminiClient implements ChatClient {
                   ? (entry['displayName'] as String).trim()
                   : id,
               contextLength: (entry['inputTokenLimit'] as num?)?.toInt(),
+              maxCompletionTokens: (entry['outputTokenLimit'] as num?)?.toInt(),
               inputModalities: const ['text'],
               supportedParameters: const [],
             ),
@@ -172,6 +173,8 @@ class GeminiClient implements ChatClient {
     required String model,
     required List<Map<String, String>> messages,
     bool liveData = false,
+    String? systemContext,
+    int? maxOutputTokens,
   }) async* {
     final client = _clientFactory();
     try {
@@ -185,7 +188,11 @@ class GeminiClient implements ChatClient {
               'x-goog-api-key': apiKey,
             })
             ..body = jsonEncode({
+              if (!model.startsWith('gemma') && systemContext?.trim().isNotEmpty == true)
+                'systemInstruction': {'parts': [{'text': systemContext!.trim()}]},
               'contents': [
+                if (model.startsWith('gemma') && systemContext?.trim().isNotEmpty == true)
+                  {'role': 'user', 'parts': [{'text': systemContext!.trim()}]},
                 for (final message in messages)
                   {
                     'role': message['role'] == 'assistant' ? 'model' : 'user',
@@ -194,9 +201,11 @@ class GeminiClient implements ChatClient {
                     ],
                   },
               ],
-            if (model == 'gemma-4-31b-it')
+            if (model == 'gemma-4-31b-it' || maxOutputTokens != null)
               'generationConfig': {
-                'thinkingConfig': {'thinkingLevel': 'minimal'},
+                'maxOutputTokens': ?maxOutputTokens,
+                if (model == 'gemma-4-31b-it')
+                  'thinkingConfig': {'thinkingLevel': 'minimal'},
               },
             });
 

@@ -184,7 +184,14 @@ void main() {
             await tester.tap(menu);
             await tester.pumpAndSettle();
           }
-          await tester.tap(find.textContaining('A very long conversation'));
+          final conversation = find.textContaining('A very long conversation');
+          await tester.dragUntilVisible(
+            conversation,
+            find.byType(Scrollable).hitTestable().first,
+            const Offset(0, -320),
+            maxIteration: 10,
+          );
+          await tester.tap(conversation);
           await tester.pumpAndSettle();
         });
 

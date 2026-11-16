@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/models/ai_provider.dart';
 import '../logic/api_key/api_key_cubit.dart';
+import 'provider_settings_screen.dart';
 import 'provider_toggle.dart';
 import 'theme.dart';
 import 'widgets/bat_signal.dart';
@@ -57,6 +58,14 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                   ),
                   const SizedBox(height: Insets.lg),
                   const Center(child: ProviderToggle()),
+                  Center(
+                    child: TextButton.icon(
+                      key: const Key('manageProvidersButton'),
+                      onPressed: () => openProviderSettings(context),
+                      icon: const Icon(Icons.tune_rounded),
+                      label: const Text('Choose providers'),
+                    ),
+                  ),
                   const SizedBox(height: Insets.lg),
                   DecoratedBox(
                     decoration: BoxDecoration(
@@ -90,6 +99,7 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
     final validating = state.status == ApiKeyStatus.validating;
     final isGemini = state.provider == AiProvider.gemini;
     final isGroq = state.provider == AiProvider.groq;
+    final isNvidia = state.provider == AiProvider.nvidia;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -106,6 +116,8 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
               'Use Gemini models with a free API key from Google AI Studio.',
             AiProvider.groq =>
               'Chat with Groq-hosted models using your own Groq API key.',
+            AiProvider.nvidia =>
+              'Chat with NVIDIA-hosted models using your own NVIDIA API key.',
           },
           style: theme.textTheme.bodyMedium?.copyWith(
             color: scheme.onSurfaceVariant,
@@ -142,6 +154,21 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
               label: const Text('Open Groq Console'),
             ),
           ),
+        ] else if (isNvidia) ...[
+          const _Step(1, 'Sign in at build.nvidia.com'),
+          const _Step(2, 'Open a model and choose Get API Key'),
+          const _Step(3, 'Paste your NVIDIA API key below'),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => launchUrl(
+                Uri.parse('https://build.nvidia.com'),
+                mode: LaunchMode.externalApplication,
+              ),
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Open NVIDIA Build'),
+            ),
+          ),
         ] else ...[
           const _Step(1, 'Sign in at openrouter.ai'),
           const _Step(2, 'Open Settings → Keys and create a key'),
@@ -161,6 +188,8 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                 ? 'AIza…'
                 : isGroq
                 ? 'gsk_…'
+                : isNvidia
+                ? 'nvapi-…'
                 : 'sk-or-v1-…',
             prefixIcon: const Icon(Icons.key_rounded),
             errorText: state.error,
@@ -216,6 +245,17 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
           ),
         ],
         const SizedBox(height: 16),
+        if (isNvidia) ...[
+          Text(
+            'Verification sends a one-token test completion, using a small '
+            'amount of your quota. Model access, credits, and rate limits '
+            'depend on your NVIDIA account; free access is not guaranteed.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         SizedBox(
           height: 52,
           child: DecoratedBox(
@@ -257,6 +297,9 @@ class _ApiKeyScreenState extends State<ApiKeyScreen> {
                     : isGroq
                     ? 'Stored only on this device in encrypted storage. '
                           'Groq limits vary by organization and model.'
+                    : isNvidia
+                    ? 'Stored only on this device in encrypted storage. '
+                          'NVIDIA account limits apply. Prompts are sent to NVIDIA.'
                     : 'Stored only on this device in encrypted storage. Free models '
                           'have per-minute and daily request limits; your real limits '
                           'appear once connected. Free providers may log prompts.',

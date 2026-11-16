@@ -33,6 +33,32 @@ MockClient _sse(List<String> lines, {int status = 200}) =>
     });
 
 void main() {
+  test('serializes an explicit reply cap', () async {
+    final mock = MockClient.streaming((request, body) async {
+      final sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+      expect(sent['max_tokens'], 1200);
+      return http.StreamedResponse(Stream.value(utf8.encode('data: [DONE]\n')), 200);
+    });
+    await _clientFor(mock).streamChat(apiKey: 'key', model: 'openrouter/free',
+      messages: const [{'role': 'user', 'content': 'Hello'}], maxOutputTokens: 1200).toList();
+  });
+  test('personalization coexists with live instructions and null adds nothing', () async {
+    for (final context in [null, 'Use worked examples']) {
+      final mock = MockClient.streaming((request, body) async {
+        final sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+        final messages = sent['messages'] as List;
+        expect(messages.last, {'role': 'user', 'content': 'Hello'});
+        expect(messages.first['role'], 'system');
+        expect(messages.first['content'], contains('current local time'));
+        if (context != null) expect(messages.first['content'], contains(context));
+        expect(messages, hasLength(2));
+        return http.StreamedResponse(Stream.value(utf8.encode('data: [DONE]\n')), 200);
+      });
+      await _clientFor(mock).streamChat(apiKey: 'key', model: 'openrouter/free',
+        messages: const [{'role': 'user', 'content': 'Hello'}], liveData: true, systemContext: context).toList();
+    }
+  });
+
   group('listFreeModels', () {
     test(
       'filters free chat models and preserves weekly ranking after the router',

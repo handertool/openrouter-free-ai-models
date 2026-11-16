@@ -6,6 +6,28 @@ import 'package:http/testing.dart';
 import 'package:openrouter_free_ai_models/data/groq/groq_client.dart';
 
 void main() {
+  test('serializes an explicit reply cap', () async {
+    final mock = MockClient.streaming((request, body) async {
+      final sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+      expect(sent['max_completion_tokens'], 1200);
+      return http.StreamedResponse(Stream.value(utf8.encode('data: [DONE]\n')), 200);
+    });
+    await GroqClient(clientFactory: () => mock).streamChat(apiKey: 'key', model: 'llama',
+      messages: const [{'role': 'user', 'content': 'Hello'}], maxOutputTokens: 1200).toList();
+  });
+  test('personalization is separate system context and never changes history', () async {
+    final mock = MockClient.streaming((request, body) async {
+      final sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+      expect(sent['messages'], [
+        {'role': 'system', 'content': 'Use worked examples'},
+        {'role': 'user', 'content': 'Hello'},
+      ]);
+      return http.StreamedResponse(Stream.value(utf8.encode('data: [DONE]\n')), 200);
+    });
+    await GroqClient(clientFactory: () => mock).streamChat(apiKey: 'key', model: 'llama',
+      messages: const [{'role': 'user', 'content': 'Hello'}], systemContext: 'Use worked examples').toList();
+  });
+
   test('loads active chat models with context and output limits', () async {
     final mock = MockClient((request) async {
       expect(request.url.path, '/openai/v1/models');

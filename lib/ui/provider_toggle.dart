@@ -3,7 +3,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../data/models/ai_provider.dart';
 import '../logic/api_key/api_key_cubit.dart';
+import '../logic/chat/chat_bloc.dart';
+import '../logic/providers/provider_visibility_cubit.dart';
 import 'theme.dart';
+import 'widgets/toast.dart';
 
 class ProviderToggle extends StatelessWidget {
   const ProviderToggle({super.key, this.enabled = true});
@@ -14,9 +17,17 @@ class ProviderToggle extends StatelessWidget {
     AiProvider.openRouter => Icons.hub_outlined,
     AiProvider.gemini => Icons.auto_awesome_rounded,
     AiProvider.groq => Icons.bolt_rounded,
+    AiProvider.nvidia => Icons.memory_rounded,
   };
 
   void _select(BuildContext context, AiProvider provider) {
+    if (context.read<ChatBloc?>()?.isBusy ?? false) {
+      showToast(
+        context,
+        'Wait for the current message to finish before switching providers.',
+      );
+      return;
+    }
     context.read<ApiKeyCubit>().selectProvider(provider);
   }
 
@@ -25,59 +36,82 @@ class ProviderToggle extends StatelessWidget {
     final provider = context.select(
       (ApiKeyCubit cubit) => cubit.state.provider,
     );
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final compact =
-            constraints.maxWidth < 400 ||
-            MediaQuery.textScalerOf(context).scale(1) > 1.5;
-        if (compact) {
-          final maxWidth = constraints.maxWidth.isFinite
-              ? constraints.maxWidth
-              : 240.0;
-          return _compactPicker(context, provider, maxWidth);
-        }
+    final visibility = context.watch<ProviderVisibilityCubit>().state;
+    final providers = visibility.loaded
+        ? [
+            for (final item in AiProvider.values)
+              if (item == provider || visibility.providers.contains(item)) item,
+          ]
+        : [provider];
+    final selectable = enabled && visibility.loaded && !visibility.busy;
+    return BlocListener<ProviderVisibilityCubit, ProviderVisibilityState>(
+      listenWhen: (previous, current) =>
+          previous.error != current.error &&
+          current.error != null &&
+          !current.loaded,
+      listener: (context, state) => showToast(context, state.error!),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact =
+              constraints.maxWidth < 460 ||
+              MediaQuery.textScalerOf(context).scale(1) > 1.5;
+          if (compact) {
+            final maxWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : 240.0;
+            return _compactPicker(
+              context,
+              provider,
+              providers,
+              maxWidth,
+              selectable,
+            );
+          }
 
-        final theme = Theme.of(context);
-        final scheme = theme.colorScheme;
-        final showIcons = constraints.maxWidth >= 500;
-        return Container(
-          key: const Key('providerToggle'),
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(Radii.lg),
-            border: Border.all(color: scheme.outlineVariant),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final item in AiProvider.values)
-                Expanded(
-                  child: _ProviderOption(
-                    provider: item,
-                    selected: item == provider,
-                    enabled: enabled,
-                    icon: _icon(item),
-                    showIcon: showIcons,
-                    onTap: () => _select(context, item),
+          final theme = Theme.of(context);
+          final scheme = theme.colorScheme;
+          final showIcons = constraints.maxWidth >= 500;
+          return Container(
+            key: const Key('providerToggle'),
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(Radii.lg),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final item in providers)
+                  Expanded(
+                    child: _ProviderOption(
+                      provider: item,
+                      selected: item == provider,
+                      enabled: selectable,
+                      icon: _icon(item),
+                      showIcon: showIcons,
+                      onTap: () => _select(context, item),
+                    ),
                   ),
-                ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
   Widget _compactPicker(
     BuildContext context,
     AiProvider provider,
+    List<AiProvider> providers,
     double maxWidth,
+    bool selectable,
   ) {
     final scheme = Theme.of(context).colorScheme;
     return PopupMenuButton<AiProvider>(
       key: const Key('providerToggle'),
-      enabled: enabled,
+      enabled: selectable,
       tooltip: 'Choose AI provider',
       onSelected: (selection) => _select(context, selection),
       color: scheme.surfaceContainerHigh,
@@ -86,7 +120,7 @@ class ProviderToggle extends StatelessWidget {
         side: BorderSide(color: scheme.outlineVariant),
       ),
       itemBuilder: (context) => [
-        for (final item in AiProvider.values)
+        for (final item in providers)
           PopupMenuItem(
             value: item,
             child: Row(

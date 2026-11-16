@@ -2,6 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openrouter_free_ai_models/data/models/ai_provider.dart';
 import 'package:openrouter_free_ai_models/data/models/chat_message.dart';
 import 'package:openrouter_free_ai_models/data/models/conversation.dart';
+import 'package:openrouter_free_ai_models/data/models/document_passage.dart';
+import 'package:openrouter_free_ai_models/data/models/project.dart';
+import 'package:openrouter_free_ai_models/data/models/project_document.dart';
 import 'package:openrouter_free_ai_models/data/storage/provider_chat_repository.dart';
 
 import '../helpers/fakes.dart';
@@ -120,5 +123,67 @@ void main() {
     expect(await openRouter.conversations(), isEmpty);
     expect(await groq.getSetting('selected_model'), 'llama-3.3-70b-versatile');
     expect(database.settings['groq_selected_model'], 'llama-3.3-70b-versatile');
+  });
+
+  test('isolates project documents and passages by provider', () async {
+    final database = InMemoryChatRepository();
+    final openRouter = ProviderChatRepository(
+      repository: database,
+      provider: AiProvider.openRouter,
+    );
+    final gemini = ProviderChatRepository(
+      repository: database,
+      provider: AiProvider.gemini,
+    );
+    final now = DateTime(2026, 10, 28);
+    await openRouter.saveProject(
+      Project(
+        id: 'openrouter-project',
+        name: 'OpenRouter project',
+        provider: AiProvider.openRouter,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await gemini.saveProject(
+      Project(
+        id: 'gemini-project',
+        name: 'Gemini project',
+        provider: AiProvider.gemini,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    final document = ProjectDocument(
+      id: 'paper',
+      projectId: 'openrouter-project',
+      name: 'paper.pdf',
+      contentHash: 'sha256',
+      storageReference: 'local://paper',
+      pageCount: 1,
+      status: ProjectDocumentStatus.ready,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await openRouter.saveProjectDocument(document);
+    await openRouter.replaceProjectPassages('openrouter-project', 'paper', [
+      const DocumentPassage(
+        id: 'passage',
+        documentId: 'paper',
+        pageNumber: 1,
+        ordinal: 0,
+        text: 'OpenRouter project evidence',
+      ),
+    ]);
+
+    expect(await openRouter.projectDocuments('openrouter-project'), [document]);
+    expect(await gemini.projectDocuments('openrouter-project'), isEmpty);
+    expect(await gemini.projectPassages('openrouter-project'), isEmpty);
+    await expectLater(gemini.saveProjectDocument(document), throwsStateError);
+    await expectLater(
+      gemini.replaceProjectPassages('openrouter-project', 'paper', const []),
+      throwsStateError,
+    );
+    expect(await openRouter.projectDocuments('openrouter-project'), [document]);
   });
 }

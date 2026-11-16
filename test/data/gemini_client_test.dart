@@ -7,6 +7,53 @@ import 'package:openrouter_free_ai_models/data/gemini/gemini_client.dart';
 import 'package:openrouter_free_ai_models/data/openrouter/openrouter_exception.dart';
 
 void main() {
+  test('loads output token limits for reply budgeting', () async {
+    final mock = MockClient((request) async => http.Response(jsonEncode({
+      'models': [{
+        'name': 'models/gemini-3.8-flash',
+        'inputTokenLimit': 8000,
+        'outputTokenLimit': 256,
+        'supportedGenerationMethods': ['generateContent'],
+      }],
+    }), 200));
+    final models = await GeminiClient(clientFactory: () => mock).listFreeModels(apiKey: 'key');
+    expect(models.single.maxCompletionTokens, 256);
+  });
+  test('reply cap preserves Gemma thinking configuration', () async {
+    for (final model in ['gemini-3.8-flash', 'gemma-4-31b-it']) {
+      final mock = MockClient.streaming((request, body) async {
+        final sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+        expect(sent['generationConfig']['maxOutputTokens'], 1200);
+        if (model.startsWith('gemma')) {
+          expect(sent['generationConfig']['thinkingConfig']['thinkingLevel'], 'minimal');
+        }
+        return http.StreamedResponse(Stream.value(utf8.encode('data: {"candidates":[]}\n')), 200);
+      });
+      await GeminiClient(clientFactory: () => mock).streamChat(apiKey: 'key', model: model,
+        messages: const [{'role': 'user', 'content': 'Hello'}], maxOutputTokens: 1200).toList();
+    }
+  });
+  test('personalization uses Gemini systemInstruction and Gemma user context', () async {
+    for (final model in ['gemini-3.8-flash', 'gemma-4-31b-it']) {
+      final mock = MockClient.streaming((request, body) async {
+        final sent = jsonDecode(await body.bytesToString()) as Map<String, dynamic>;
+        final contents = sent['contents'] as List;
+        expect(contents.last['role'], 'user');
+        expect(contents.last['parts'][0]['text'], 'Hello');
+        if (model.startsWith('gemma')) {
+          expect(sent.containsKey('systemInstruction'), isFalse);
+          expect(contents.first['parts'][0]['text'], contains('Use worked examples'));
+        } else {
+          expect(sent['systemInstruction'], {'parts': [{'text': 'Use worked examples'}]});
+          expect(contents, hasLength(1));
+        }
+        return http.StreamedResponse(Stream.value(utf8.encode('data: {"candidates":[]}\n')), 200);
+      });
+      await GeminiClient(clientFactory: () => mock).streamChat(apiKey: 'key', model: model,
+        messages: const [{'role': 'user', 'content': 'Hello'}], systemContext: 'Use worked examples').toList();
+    }
+  });
+
   test(
     'pages through the catalog and keeps only verified free chat models',
     () async {
