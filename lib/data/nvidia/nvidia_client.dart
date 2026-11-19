@@ -19,7 +19,7 @@ class NvidiaClient implements ChatClient {
   final Duration connectTimeout;
 
   static final _nonChatPattern = RegExp(
-    r'embed|rerank|reward|guard|safety|parse|deplot|nvclip|'
+    r'embed|rerank|reward|guard|safety|parse|deplot|nvclip|starcoder|'
     r'translat|speech|audio|tts|detector|ising',
     caseSensitive: false,
   );
@@ -100,40 +100,52 @@ class NvidiaClient implements ChatClient {
 
   Future<void> validateApiKey(String apiKey) async {
     final models = await listFreeModels(apiKey: apiKey);
-    final model = models.firstWhere(
+    final preferredIndex = models.indexWhere(
       (model) => model.id == 'meta/llama-3.1-8b-instruct',
-      orElse: () => models.first,
     );
+    final candidates = preferredIndex < 0
+        ? models
+        : [
+            models[preferredIndex],
+            ...models.take(preferredIndex),
+            ...models.skip(preferredIndex + 1),
+          ];
     // The catalog is public; only an inference request checks credentials.
     final client = _clientFactory();
     try {
-      final response = await client
-          .post(
-            Uri.parse('$baseUrl/chat/completions'),
-            headers: _headers(apiKey),
-            body: jsonEncode({
-              'model': model.id,
-              'messages': [
-                {'role': 'user', 'content': 'Hi'},
-              ],
-              'max_tokens': 1,
-              'stream': false,
-            }),
-          )
-          .timeout(connectTimeout);
-      if (response.statusCode != 200) {
-        throw OpenRouterException.fromResponse(
-          response.statusCode,
-          response.body,
-          headers: response.headers,
-        );
-      }
-      final json = _object(response.body);
-      if (json['error'] != null) {
-        throw OpenRouterException.fromErrorJson(json['error']);
-      }
-      if (json['choices'] is! List || (json['choices'] as List).isEmpty) {
-        throw const FormatException('Missing completion');
+      for (var index = 0; index < candidates.length; index++) {
+        final response = await client
+            .post(
+              Uri.parse('$baseUrl/chat/completions'),
+              headers: _headers(apiKey),
+              body: jsonEncode({
+                'model': candidates[index].id,
+                'messages': [
+                  {'role': 'user', 'content': 'Hi'},
+                ],
+                'max_tokens': 1,
+                'stream': false,
+              }),
+            )
+            .timeout(connectTimeout);
+        if (response.statusCode != 200) {
+          if (response.statusCode == 404 && index < candidates.length - 1) {
+            continue;
+          }
+          throw OpenRouterException.fromResponse(
+            response.statusCode,
+            response.body,
+            headers: response.headers,
+          );
+        }
+        final json = _object(response.body);
+        if (json['error'] != null) {
+          throw OpenRouterException.fromErrorJson(json['error']);
+        }
+        if (json['choices'] is! List || (json['choices'] as List).isEmpty) {
+          throw const FormatException('Missing completion');
+        }
+        return;
       }
     } on TimeoutException {
       throw const OpenRouterException.network('request timed out');

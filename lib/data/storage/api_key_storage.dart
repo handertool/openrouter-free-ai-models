@@ -6,7 +6,11 @@ import '../models/ai_provider.dart';
 /// secure storage. The key is never bundled with the app.
 class ApiKeyStorage {
   ApiKeyStorage({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage =
+          storage ??
+          const FlutterSecureStorage(
+            mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+          );
 
   static const _openRouterKey = 'openrouter_api_key';
   static const _geminiKey = 'gemini_api_key';

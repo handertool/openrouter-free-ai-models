@@ -148,6 +148,7 @@ void main() {
             jsonEncode({
               'object': 'list',
               'data': [
+                {'id': 'bigcode/starcoder2-15b'},
                 {
                   'id': 'meta/llama-3.1-8b-instruct',
                   'object': 'model',
@@ -182,21 +183,26 @@ void main() {
 
   test('validates using inference because model discovery is public', () async {
     final paths = <String>[];
+    String? requestedModel;
     final client = NvidiaClient(
       clientFactory: () => MockClient((request) async {
         paths.add(request.url.path);
         expect(request.url.query, isEmpty);
         if (request.method == 'GET') {
           return http.Response(
-            '{"data":[{"id":"meta/llama-3.1-8b-instruct"}]}',
+            '{"data":[{"id":"bigcode/starcoder2-15b"},'
+            '{"id":"deepseek-ai/deepseek-v4.1-flash"}]}',
             200,
           );
         }
         expect(request.headers['authorization'], 'Bearer invalid-key');
         final body = jsonDecode(request.body) as Map<String, dynamic>;
+        requestedModel = body['model'] as String?;
         expect(body['max_tokens'], 1);
         expect(body['stream'], isFalse);
-        return http.Response('{"error":{"message":"Invalid key"}}', 401);
+        return requestedModel == 'deepseek-ai/deepseek-v4.1-flash'
+            ? http.Response('{"error":{"message":"Invalid key"}}', 401)
+            : http.Response('404 page not found', 404);
       }),
     );
     await expectLater(
@@ -206,6 +212,39 @@ void main() {
       ),
     );
     expect(paths, ['/v1/models', '/v1/chat/completions']);
+    expect(requestedModel, 'deepseek-ai/deepseek-v4.1-flash');
+  });
+
+  test('tries another listed model when the first model returns 404', () async {
+    final attemptedModels = <String>[];
+    final client = NvidiaClient(
+      clientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          return http.Response(
+            '{"data":[{"id":"meta/llama-3.1-8b-instruct"},'
+            '{"id":"google/gemma-3-12b-it"}]}',
+            200,
+          );
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final model = body['model'] as String;
+        attemptedModels.add(model);
+        if (model == 'meta/llama-3.1-8b-instruct') {
+          return http.Response('model not found', 404);
+        }
+        return http.Response(
+          '{"choices":[{"message":{"role":"assistant","content":"Hi"}}]}',
+          200,
+        );
+      }),
+    );
+
+    await client.validateApiKey('nvapi-test');
+
+    expect(attemptedModels, [
+      'meta/llama-3.1-8b-instruct',
+      'google/gemma-3-12b-it',
+    ]);
   });
 
   test('streams content with bounded output and separate personalization', () async {
