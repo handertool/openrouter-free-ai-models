@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter/services.dart';
 
 import '../../data/gemini/gemini_client.dart';
 import '../../data/groq/groq_client.dart';
@@ -150,14 +151,6 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
     emit(ApiKeyState(status: ApiKeyStatus.validating, provider: provider));
     try {
       await _validate(key);
-      await _storage.write(key, provider: provider);
-      emit(
-        ApiKeyState(
-          status: ApiKeyStatus.ready,
-          provider: provider,
-          apiKey: key,
-        ),
-      );
     } on OpenRouterException catch (e) {
       emit(
         ApiKeyState(
@@ -166,7 +159,32 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
           error: e.friendlyMessage,
         ),
       );
+      return;
+    } on PlatformException {
+      emit(
+        ApiKeyState(
+          status: ApiKeyStatus.missing,
+          provider: provider,
+          error: 'Could not verify the API key. Check your connection and try again.',
+        ),
+      );
+      return;
     }
+    try {
+      await _storage.write(key, provider: provider);
+    } on PlatformException {
+      emit(
+        ApiKeyState(
+          status: ApiKeyStatus.missing,
+          provider: provider,
+          error: 'Could not save the API key to secure storage. Check your device permissions and try again.',
+        ),
+      );
+      return;
+    }
+    emit(
+      ApiKeyState(status: ApiKeyStatus.ready, provider: provider, apiKey: key),
+    );
   }
 
   /// Verifies [rawKey] and swaps it in for the current key. The current key
@@ -180,8 +198,14 @@ class ApiKeyCubit extends Cubit<ApiKeyState> {
       await _validate(key);
     } on OpenRouterException catch (e) {
       return e.friendlyMessage;
+    } on PlatformException {
+      return 'Could not verify the API key. Check your connection and try again.';
     }
-    await _storage.write(key, provider: state.provider);
+    try {
+      await _storage.write(key, provider: state.provider);
+    } on PlatformException {
+      return 'Could not save the API key to secure storage. Check your device permissions and try again.';
+    }
     emit(
       ApiKeyState(
         status: ApiKeyStatus.ready,

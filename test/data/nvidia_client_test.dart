@@ -247,6 +247,64 @@ void main() {
     ]);
   });
 
+  test('skips extraction-only models during API key validation', () async {
+    String? requestedModel;
+    final client = NvidiaClient(
+      clientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          return http.Response(
+            '{"data":[{"id":"fastino/gliner2-pii"},'
+            '{"id":"google/gemma-3-12b-it"}]}',
+            200,
+          );
+        }
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        requestedModel = body['model'] as String?;
+        if (requestedModel == 'fastino/gliner2-pii') {
+          return http.Response(
+            '{"error":{"message":"invalid extraction request; check model, messages, labels and parameters"}}',
+            400,
+          );
+        }
+        return http.Response(
+          '{"choices":[{"message":{"role":"assistant","content":"Hi"}}]}',
+          200,
+        );
+      }),
+    );
+
+    await client.validateApiKey('nvapi-test');
+
+    expect(requestedModel, 'google/gemma-3-12b-it');
+  });
+
+  test('bounds all validation model attempts by one timeout budget', () async {
+    final client = NvidiaClient(
+      connectTimeout: const Duration(milliseconds: 90),
+      clientFactory: () => MockClient((request) async {
+        if (request.method == 'GET') {
+          return http.Response(
+            '{"data":[{"id":"model-one"},{"id":"model-two"}]}',
+            200,
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        return http.Response('model not found', 404);
+      }),
+    );
+
+    await expectLater(
+      client.validateApiKey('nvapi-test'),
+      throwsA(
+        isA<OpenRouterException>().having(
+          (error) => error.isNetwork,
+          'network error',
+          isTrue,
+        ),
+      ),
+    );
+  });
+
   test('streams content with bounded output and separate personalization', () async {
     final history = [
       {'role': 'user', 'content': 'Hello'},

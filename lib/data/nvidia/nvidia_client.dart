@@ -19,7 +19,7 @@ class NvidiaClient implements ChatClient {
   final Duration connectTimeout;
 
   static final _nonChatPattern = RegExp(
-    r'embed|rerank|reward|guard|safety|parse|deplot|nvclip|starcoder|'
+    r'embed|rerank|reward|guard|safety|parse|deplot|nvclip|starcoder|gliner|pii|'
     r'translat|speech|audio|tts|detector|ising',
     caseSensitive: false,
   );
@@ -99,6 +99,7 @@ class NvidiaClient implements ChatClient {
   }
 
   Future<void> validateApiKey(String apiKey) async {
+    final timeout = Stopwatch()..start();
     final models = await listFreeModels(apiKey: apiKey);
     final preferredIndex = models.indexWhere(
       (model) => model.id == 'meta/llama-3.1-8b-instruct',
@@ -114,6 +115,10 @@ class NvidiaClient implements ChatClient {
     final client = _clientFactory();
     try {
       for (var index = 0; index < candidates.length; index++) {
+        final remaining = connectTimeout - timeout.elapsed;
+        if (remaining <= Duration.zero) {
+          throw TimeoutException('NVIDIA key verification timed out');
+        }
         final response = await client
             .post(
               Uri.parse('$baseUrl/chat/completions'),
@@ -127,7 +132,7 @@ class NvidiaClient implements ChatClient {
                 'stream': false,
               }),
             )
-            .timeout(connectTimeout);
+            .timeout(remaining);
         if (response.statusCode != 200) {
           if (response.statusCode == 404 && index < candidates.length - 1) {
             continue;
